@@ -1,4 +1,6 @@
+import crypto from "crypto";
 import PostModel from "../models/postModel.js";
+import LikeModel from "../models/likeModel.js";
 import CategoryService from "./categoryService.js";
 import MediaService from "./mediaService.js";
 import PERMISSIONS from "../constants/permissions.js";
@@ -22,13 +24,37 @@ function formatCategoryId(val) {
     return str;
 }
 
-// Mapping raw DB row → camelCase JSON
-function formatPost(row) {
+const MAX_MEDIA_PER_POST = 3;
+
+function httpError(status, message) {
+    const err = new Error(message);
+    err.status = status;
+    return err;
+}
+
+// Ambil post + pastikan requester pemilik dan punya posts:update:own.
+async function loadEditablePost(id, reqUser) {
+    const post = await PostModel.getById(id);
+    if (!post) throw httpError(404, "Post tidak ditemukan.");
+    if (post.user_id !== reqUser.id || !can(reqUser, PERMISSIONS.POSTS_UPDATE_OWN)) {
+        throw httpError(403, "Tidak diizinkan mengubah post ini.");
+    }
+    return post;
+}
+
+// Best-effort, tidak ditunggu. URL non-Storage (data lama) dilewati otomatis.
+function deleteMediaFiles(urls) {
+    for (const url of urls) MediaService.deleteByUrl(url);
+}
+
+// Mapping raw DB row → camelCase JSON. likedByMe = status like milik viewer (false jika anonim).
+function formatPost(row, likedByMe = false) {
     return {
         id: row.id,
         content: row.content,
         isPinned: row.is_pinned,
         createdAt: row.created_at,
+        updatedAt: row.updated_at ?? null,
         category: row.categories
             ? {
                 id: row.categories.id,
@@ -51,6 +77,7 @@ function formatPost(row) {
                 mediaType: m.media_type,
                 sortOrder: m.sort_order,
             })),
+        likedByMe,
         likesCount: row.likes?.[0]?.count ?? 0,
         commentsCount: row.comments?.[0]?.count ?? 0,
     };
@@ -58,30 +85,33 @@ function formatPost(row) {
 
 const PostService = {
     // TEMAN-31: GET semua post (feed publik, cursor-based).
-    async getAllPosts({ limit, cursor, categoryId } = {}) {
+    async getAllPosts({ limit, cursor, categoryId, userId, viewerId } = {}) {
         const parsedLimit = Math.min(parseInt(limit) || 20, 50);
         const cleanCategoryId = categoryId ? formatCategoryId(categoryId) : null;
-        const posts = await PostModel.getAll({ limit: parsedLimit + 1, cursor, categoryId: cleanCategoryId });
+        const posts = await PostModel.getAll({ limit: parsedLimit + 1, cursor, categoryId: cleanCategoryId, userId });
 
         const hasMore = posts.length > parsedLimit;
         const items = hasMore ? posts.slice(0, parsedLimit) : posts;
         const nextCursor = hasMore ? items[items.length - 1].id : null;
 
+        const liked = await LikeModel.findLikedPostIds(viewerId, items.map((p) => p.id));
+
         return {
-            posts: items.map(formatPost),
+            posts: items.map((p) => formatPost(p, liked.has(p.id))),
             nextCursor,
         };
     },
 
     // TEMAN-31: GET satu post by ID.
-    async getPostById(id) {
+    async getPostById(id, viewerId) {
         const post = await PostModel.getById(id);
         if (!post) {
             const err = new Error("Post tidak ditemukan.");
             err.status = 404;
             throw err;
         }
-        return formatPost(post);
+        const liked = await LikeModel.findLikedPostIds(viewerId, [post.id]);
+        return formatPost(post, liked.has(post.id));
     },
 
     // TEMAN-31: DELETE post.
@@ -111,28 +141,14 @@ const PostService = {
         // Hapus dari DB (cascade ke post_media)
         await PostModel.remove(id);
 
-        // Hapus dari R2 (async best-effort, tidak perlu ditunggu)
-        for (const media of mediaList) {
-            const key = MediaService.extractKeyFromUrl(media.media_url);
-            MediaService.deleteFromR2(key);
-        }
+        // Hapus dari Storage (async best-effort, tidak perlu ditunggu)
+        deleteMediaFiles(mediaList.map((m) => m.media_url));
     },
 
 
     // TEMAN-32: PATCH update teks & kategori (hanya owner).
     async updatePost(id, { content, categoryId }, reqUser) {
-        const post = await PostModel.getById(id);
-        if (!post) {
-            const err = new Error("Post tidak ditemukan.");
-            err.status = 404;
-            throw err;
-        }
-
-        if (post.user_id !== reqUser.id || !can(reqUser, PERMISSIONS.POSTS_UPDATE_OWN)) {
-            const err = new Error("Tidak diizinkan mengubah post ini.");
-            err.status = 403;
-            throw err;
-        }
+        const post = await loadEditablePost(id, reqUser);
 
         // Jika post tidak punya media, content tidak boleh dikosongkan
         const hasMedia = (post.post_media ?? []).length > 0;
@@ -145,7 +161,74 @@ const PostService = {
         const cleanCategoryId = categoryId !== undefined ? formatCategoryId(categoryId) : undefined;
         if (cleanCategoryId) await CategoryService.assertUsable(cleanCategoryId);
         await PostModel.update(id, { content, categoryId: cleanCategoryId });
-        return this.getPostById(id);
+        return this.getPostById(id, reqUser.id);
+    },
+
+    // G8: tambah gambar ke post yang sudah ada (maks 3 total).
+    async addMedia(id, files, reqUser) {
+        const post = await loadEditablePost(id, reqUser);
+        if (!files?.length) throw httpError(400, "Minimal satu gambar harus dikirim.");
+
+        const existing = post.post_media ?? [];
+        if (existing.length + files.length > MAX_MEDIA_PER_POST) {
+            throw httpError(400, `Maksimal ${MAX_MEDIA_PER_POST} gambar per post (sudah ada ${existing.length}).`);
+        }
+
+        let sortOrder = existing.length ? Math.max(...existing.map((m) => m.sort_order)) + 1 : 0;
+        const uploadedKeys = [];
+        const addedIds = [];
+        try {
+            for (const file of files) {
+                const webpBuffer = await MediaService.convertToWebp(file.buffer);
+                const key = `posts/${id}/${crypto.randomUUID()}.webp`;
+                const mediaUrl = await MediaService.uploadToStorage(webpBuffer, key);
+                uploadedKeys.push(key);
+
+                const row = await PostModel.addMedia({ postId: id, mediaUrl, mediaType: "image", sortOrder });
+                addedIds.push(row.id);
+                sortOrder += 1;
+            }
+        } catch (err) {
+            // Rollback best-effort supaya tidak ada file/baris yatim.
+            for (const mediaId of addedIds) await PostModel.removeMedia(mediaId).catch(() => {});
+            for (const key of uploadedKeys) MediaService.deleteFromStorage(key);
+            throw err;
+        }
+
+        return this.getPostById(id, reqUser.id);
+    },
+
+    // G8: hapus satu gambar dari post.
+    async removeMedia(id, mediaId, reqUser) {
+        const post = await loadEditablePost(id, reqUser);
+        const media = (post.post_media ?? []).find((m) => m.id === mediaId);
+        if (!media) throw httpError(404, "Media tidak ditemukan di post ini.");
+
+        const hasContent = post.content && post.content.trim() !== "";
+        if (!hasContent && (post.post_media ?? []).length === 1) {
+            throw httpError(400, "Post tanpa teks harus punya minimal satu gambar. Hapus post jika tidak diperlukan.");
+        }
+
+        await PostModel.removeMedia(mediaId);
+        deleteMediaFiles([media.media_url]);
+        return this.getPostById(id, reqUser.id);
+    },
+
+    // G8: urutkan ulang gambar. `order` harus memuat semua id media post, tepat sekali.
+    async reorderMedia(id, order, reqUser) {
+        const post = await loadEditablePost(id, reqUser);
+        const currentIds = (post.post_media ?? []).map((m) => m.id);
+
+        const sameSet =
+            order.length === currentIds.length &&
+            new Set(order).size === order.length &&
+            order.every((mid) => currentIds.includes(mid));
+        if (!sameSet) throw httpError(400, "order harus memuat semua id media post ini, masing-masing tepat sekali.");
+
+        for (let i = 0; i < order.length; i++) {
+            await PostModel.updateMediaOrder(order[i], i);
+        }
+        return this.getPostById(id, reqUser.id);
     },
 
     // POST /api/v1/posts — unified endpoint.
@@ -163,30 +246,49 @@ const PostService = {
         const cleanCategoryId = formatCategoryId(categoryId);
         if (cleanCategoryId) await CategoryService.assertUsable(cleanCategoryId);
 
-        // Buat post dulu
-        const newPost = await PostModel.create({
-            userId,
-            content: hasContent ? content.trim() : null,
-            categoryId: cleanCategoryId,
-        });
+        // N12: urutan baru - proses & upload gambar SEBELUM post dibuat.
+        // Jika langkah mana pun gagal, objek Storage yang sudah ter-upload dibersihkan dan
+        // tidak ada baris post yatim di database.
+        const uploaded = []; // { key, url }
+        let newPost = null;
+        try {
+            if (hasFiles) {
+                const webpBuffers = [];
+                for (const file of files) webpBuffers.push(await MediaService.convertToWebp(file.buffer));
 
-        // Proses tiap file: konversi WebP → upload R2 → insert post_media
-        if (hasFiles) {
-            for (let i = 0; i < files.length; i++) {
-                const webpBuffer = await MediaService.convertToWebp(files[i].buffer);
-                const key = `posts/${newPost.id}/${i}.webp`;
-                const mediaUrl = await MediaService.uploadToR2(webpBuffer, key);
+                const batchId = crypto.randomUUID();
+                for (let i = 0; i < webpBuffers.length; i++) {
+                    const key = `posts/${batchId}/${i}.webp`;
+                    const url = await MediaService.uploadToStorage(webpBuffers[i], key);
+                    uploaded.push({ key, url });
+                }
+            }
 
+            newPost = await PostModel.create({
+                userId,
+                content: hasContent ? content.trim() : null,
+                categoryId: cleanCategoryId,
+            });
+
+            for (let i = 0; i < uploaded.length; i++) {
                 await PostModel.addMedia({
                     postId: newPost.id,
-                    mediaUrl,
+                    mediaUrl: uploaded[i].url,
                     mediaType: "image",
                     sortOrder: i,
                 });
             }
+        } catch (err) {
+            if (newPost) await PostModel.remove(newPost.id).catch(() => {}); // cascade ke post_media
+            for (const { key } of uploaded) MediaService.deleteFromStorage(key);
+            console.error("[PostService.createPostWithMedia]", err);
+            if (err.status) throw err;
+            const wrapped = new Error("Gagal menyimpan post. Tidak ada data yang tersimpan, silakan coba lagi.");
+            wrapped.status = 500;
+            throw wrapped;
         }
 
-        return this.getPostById(newPost.id);
+        return this.getPostById(newPost.id, userId);
     },
 };
 

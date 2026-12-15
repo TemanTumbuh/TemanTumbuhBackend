@@ -3,7 +3,7 @@ import supabase from "../config/supabase.js";
 const PostModel = {
     // Ambil semua post dengan cursor-based pagination.
     // Join: users (author), post_media (array), like & comment counts via embedded count.
-    async getAll({ limit = 20, cursor = null, categoryId = null } = {}) {
+    async getAll({ limit = 20, cursor = null, categoryId = null, userId = null } = {}) {
         // Resolve cursor timestamp SEBELUM membangun query utama
         let cursorTimestamp = null;
         if (cursor) {
@@ -28,6 +28,7 @@ const PostModel = {
         content,
         is_pinned,
         created_at,
+        updated_at,
         category_id,
         user_id,
         categories ( id, name, slug ),
@@ -48,6 +49,10 @@ const PostModel = {
             query = query.eq("category_id", categoryId);
         }
 
+        if (userId) {
+            query = query.eq("user_id", userId);
+        }
+
         const { data, error } = await query;
         if (error) throw error;
         return data ?? [];
@@ -63,6 +68,7 @@ const PostModel = {
         content,
         is_pinned,
         created_at,
+        updated_at,
         category_id,
         user_id,
         categories ( id, name, slug ),
@@ -89,7 +95,7 @@ const PostModel = {
                 content: content ?? null,
                 category_id: categoryId ?? null,
             })
-            .select("id, content, is_pinned, created_at, category_id, user_id")
+            .select("id, content, is_pinned, created_at, updated_at, category_id, user_id")
             .single();
 
         if (error) throw error;
@@ -107,11 +113,14 @@ const PostModel = {
             return this.getById(id);
         }
 
+        // N18: updated_at hanya diisi saat konten/kategori benar-benar diubah.
+        fields.updated_at = new Date().toISOString();
+
         const { data, error } = await supabase
             .from("posts")
             .update(fields)
             .eq("id", id)
-            .select("id, content, is_pinned, created_at, category_id, user_id")
+            .select("id, content, is_pinned, created_at, updated_at, category_id, user_id")
             .single();
 
         if (error) throw error;
@@ -141,7 +150,19 @@ const PostModel = {
         return data;
     },
 
-    // Ambil semua media dari satu post (untuk ambil URLs sebelum delete dari R2).
+    // Hapus satu baris post_media.
+    async removeMedia(mediaId) {
+        const { error } = await supabase.from("post_media").delete().eq("id", mediaId);
+        if (error) throw error;
+    },
+
+    // Ubah sort_order satu media.
+    async updateMediaOrder(mediaId, sortOrder) {
+        const { error } = await supabase.from("post_media").update({ sort_order: sortOrder }).eq("id", mediaId);
+        if (error) throw error;
+    },
+
+    // Ambil semua media dari satu post (untuk ambil URLs sebelum delete dari Storage).
     async getMediaByPostId(postId) {
         const { data, error } = await supabase
             .from("post_media")

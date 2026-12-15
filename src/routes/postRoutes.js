@@ -2,12 +2,21 @@ import express from "express";
 import PostController from "../controllers/postController.js";
 import LikeController from "../controllers/likeController.js";
 import CommentController from "../controllers/commentController.js";
-import authenticate from "../middlewares/authenticate.js";
+import authenticate, { optionalAuthenticate } from "../middlewares/authenticate.js";
 import authorize from "../middlewares/authorize.js";
 import PERMISSIONS from "../constants/permissions.js";
-import upload from "../middlewares/upload.js";
+import { uploadImages } from "../middlewares/upload.js";
 import validate from "../middlewares/validate.js";
-import { listPostsQuerySchema, postIdParamSchema, createPostSchema, updatePostSchema, createCommentSchema } from "../schemas/postSchema.js";
+import {
+    listPostsQuerySchema,
+    postIdParamSchema,
+    postMediaParamSchema,
+    createPostSchema,
+    updatePostSchema,
+    reorderMediaSchema,
+    createCommentSchema,
+    listCommentsQuerySchema,
+} from "../schemas/postSchema.js";
 
 const router = express.Router();
 
@@ -52,7 +61,8 @@ const router = express.Router();
  *             schema: { $ref: '#/components/schemas/ErrorResponse' }
  */
 // GET /api/v1/posts
-router.get("/", validate(listPostsQuerySchema, "query"), PostController.getAll);
+// optionalAuthenticate: tetap publik; jika ada Bearer valid, tiap post membawa likedByMe.
+router.get("/", optionalAuthenticate, validate(listPostsQuerySchema, "query"), PostController.getAll);
 
 /**
  * @swagger
@@ -84,7 +94,7 @@ router.get("/", validate(listPostsQuerySchema, "query"), PostController.getAll);
  *         description: Post not found
  */
 // GET /api/v1/posts/:id
-router.get("/:id", validate(postIdParamSchema, "params"), PostController.getById);
+router.get("/:id", optionalAuthenticate, validate(postIdParamSchema, "params"), PostController.getById);
 
 // ── Butuh JWT ─────────────────────────────────────────────────────────────────
 
@@ -102,8 +112,8 @@ router.get("/:id", validate(postIdParamSchema, "params"), PostController.getById
  *         required: true
  *         schema: { type: string, format: uuid }
  *     responses:
- *       200:
- *         description: Post deleted
+ *       204:
+ *         description: Post deleted (tanpa body)
  *       400:
  *         description: Validation error
  *         content:
@@ -165,18 +175,7 @@ router.post(
     "/",
     authenticate,
     authorize(PERMISSIONS.POSTS_CREATE),
-    (req, res, next) => {
-        upload.array("images", 3)(req, res, (err) => {
-            if (!err) return next();
-            if (err.code === "LIMIT_FILE_SIZE") {
-                return res.status(400).json({ success: false, message: "Ukuran file maksimal 5 MB." });
-            }
-            if (err.code === "LIMIT_FILE_COUNT") {
-                return res.status(400).json({ success: false, message: "Maksimal 3 file gambar." });
-            }
-            return res.status(400).json({ success: false, message: err.message });
-        });
-    },
+    uploadImages,
     validate(createPostSchema, "body"),
     PostController.create
 );
@@ -233,6 +232,112 @@ router.patch(
     validate(postIdParamSchema, "params"),
     validate(updatePostSchema, "body"),
     PostController.update
+);
+
+/**
+ * @swagger
+ * /api/v1/posts/{id}/media:
+ *   post:
+ *     summary: Tambah gambar ke post (pemilik saja, maks 3 gambar total)
+ *     tags: [Posts]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               images:
+ *                 type: array
+ *                 items: { type: string, format: binary }
+ *     responses:
+ *       201:
+ *         description: Gambar ditambahkan; mengembalikan post terbaru
+ *       400:
+ *         description: Tidak ada file / melebihi batas
+ *       403:
+ *         description: Bukan pemilik post
+ */
+router.post(
+    "/:id/media",
+    authenticate,
+    validate(postIdParamSchema, "params"),
+    uploadImages,
+    PostController.addMedia
+);
+
+/**
+ * @swagger
+ * /api/v1/posts/{id}/media/order:
+ *   put:
+ *     summary: Urutkan ulang gambar post (pemilik saja)
+ *     description: "`order` harus memuat semua id media post, masing-masing tepat sekali."
+ *     tags: [Posts]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [order]
+ *             properties:
+ *               order:
+ *                 type: array
+ *                 items: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Urutan diperbarui; mengembalikan post terbaru
+ */
+router.put(
+    "/:id/media/order",
+    authenticate,
+    validate(postIdParamSchema, "params"),
+    validate(reorderMediaSchema, "body"),
+    PostController.reorderMedia
+);
+
+/**
+ * @swagger
+ * /api/v1/posts/{id}/media/{mediaId}:
+ *   delete:
+ *     summary: Hapus satu gambar dari post (pemilik saja)
+ *     tags: [Posts]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *       - in: path
+ *         name: mediaId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Gambar dihapus; mengembalikan post terbaru
+ *       400:
+ *         description: Post tanpa teks tidak boleh kehilangan gambar terakhir
+ */
+router.delete(
+    "/:id/media/:mediaId",
+    authenticate,
+    validate(postMediaParamSchema, "params"),
+    PostController.removeMedia
 );
 
 // ── Like ──────────────────────────────────────────────────────────────────────
@@ -359,7 +464,12 @@ router.get("/:id/like/status", authenticate, validate(postIdParamSchema, "params
  *       404:
  *         description: Post not found
  */
-router.get("/:id/comments", validate(postIdParamSchema, "params"), CommentController.list);
+router.get(
+    "/:id/comments",
+    validate(postIdParamSchema, "params"),
+    validate(listCommentsQuerySchema, "query"),
+    CommentController.list
+);
 
 /**
  * @swagger

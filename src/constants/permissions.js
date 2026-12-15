@@ -29,6 +29,9 @@ const PERMISSIONS = Object.freeze({
     USERS_MANAGE_STATUS: "users:manage_status",
     USERS_ASSIGN_ROLE: "users:assign_role",
 
+    FAQS_MANAGE: "faqs:manage",
+    STATS_READ: "stats:read",
+
     ROLES_READ: "roles:read",
     ROLES_MANAGE: "roles:manage",
 });

@@ -1,6 +1,7 @@
 import StatsModel from "../models/statsModel.js";
 import UserModel from "../models/userModel.js";
-import { ADMIN_ROLE_ID } from "../constants/roles.js";
+import PERMISSIONS from "../constants/permissions.js";
+import { can } from "../utils/rbac.js";
 
 function httpError(status, message) {
     const err = new Error(message);
@@ -32,13 +33,13 @@ const StatsService = {
 
     // Statistik satu user.
     // - postsCount: publik.
-    // - commentsCount: hanya untuk pemilik akun dan admin (role id 1); selain itu key-nya dihilangkan.
+    // - commentsCount: hanya untuk pemilik akun dan admin (permission stats:read); selain itu key-nya dihilangkan.
     async getUserStats(userId, reqUser) {
         const user = await UserModel.getById(userId);
         if (!user) throw httpError(404, "User tidak ditemukan.");
 
         const isOwner = !!reqUser && reqUser.id === userId;
-        const isAdmin = !!reqUser && reqUser.roleId === ADMIN_ROLE_ID;
+        const isAdmin = can(reqUser, PERMISSIONS.STATS_READ);
         const canSeeComments = isOwner || isAdmin;
 
         const [postsCount, commentsCount] = await Promise.all([

@@ -17,6 +17,13 @@ import realtimeRoutes from "./routes/realtimeRoutes.js";
 
 const app = express();
 
+// Di belakang reverse proxy (Nginx/Cloudflare/dll) set TRUST_PROXY=1 agar req.ip (dipakai rate limit)
+// adalah IP client asli, bukan IP proxy.
+if (process.env.TRUST_PROXY) {
+    const v = process.env.TRUST_PROXY;
+    app.set("trust proxy", /^\d+$/.test(v) ? Number(v) : v === "true");
+}
+
 // ---------- CORS ----------
 // CORS_ORIGINS di .env:
 //   "*"                           -> semua situs boleh mengakses
@@ -67,6 +74,11 @@ app.use("/api/users", userStatsRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/roles", roleRoutes);
 app.use("/api/realtime", realtimeRoutes);
+
+// 404 untuk route yang tidak dikenal (envelope standar, bukan HTML bawaan Express)
+app.use((req, res) => {
+    res.status(404).json({ success: false, message: "Endpoint tidak ditemukan." });
+});
 
 // Global error handler (harus 4 argumen)
 // eslint-disable-next-line no-unused-vars

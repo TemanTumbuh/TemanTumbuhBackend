@@ -5,14 +5,14 @@ const CommentController = {
     async list(req, res) {
         try {
             const { id: postId } = req.params;
-            const { limit, cursor } = req.query;
+            const { limit, cursor, parentId } = req.query;
 
             const post = await PostModel.getById(postId);
             if (!post) {
                 return res.status(404).json({ success: false, message: "Post tidak ditemukan." });
             }
 
-            const result = await CommentService.getComments(postId, { limit, cursor });
+            const result = await CommentService.getComments(postId, { limit, cursor, parentId });
             return res.status(200).json({ success: true, data: result });
         } catch (err) {
             console.error("[CommentController.list]", err);
@@ -23,14 +23,14 @@ const CommentController = {
     async create(req, res) {
         try {
             const { id: postId } = req.params;
-            const { content } = req.body;
+            const { content, parentId } = req.body;
 
             const post = await PostModel.getById(postId);
             if (!post) {
                 return res.status(404).json({ success: false, message: "Post tidak ditemukan." });
             }
 
-            const result = await CommentService.createComment(postId, req.user.id, content);
+            const result = await CommentService.createComment(postId, req.user.id, content, parentId ?? null);
             return res.status(201).json({ success: true, message: "Komentar berhasil ditambahkan.", data: result });
         } catch (err) {
             console.error("[CommentController.create]", err);

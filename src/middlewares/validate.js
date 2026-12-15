@@ -11,6 +11,7 @@ const validate = (schema, source = "body") => (req, res, next) => {
 
     if (!result.success) {
         return res.status(400).json({
+            success: false,
             error: "ValidationError",
             message: "Request validation failed",
             details: result.error.issues.map((issue) => ({

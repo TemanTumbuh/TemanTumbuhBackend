@@ -5,6 +5,7 @@ import authorize from "../middlewares/authorize.js";
 import RoleController from "../controllers/roleController.js";
 import PERMISSIONS from "../constants/permissions.js";
 import validate from "../middlewares/validate.js";
+import { uploadAvatar } from "../middlewares/upload.js";
 import { updateUserSchema, userIdParamSchema, getUsersQuerySchema } from "../schemas/userSchema.js";
 import { assignRoleSchema } from "../schemas/roleSchema.js";
 
@@ -51,7 +52,8 @@ const router = express.Router();
  */
 // GET /api/users
 // optionalAuthenticate: tetap publik, tapi pemegang users:read:inactive ikut melihat user non-aktif.
-router.get("/", optionalAuthenticate, validate(getUsersQuerySchema, "query"), UserController.getAll);
+// Wajib login (G7): daftar user tidak lagi publik. Email hanya terlihat oleh admin.
+router.get("/", authenticate, validate(getUsersQuerySchema, "query"), UserController.getAll);
 
 /**
  * @swagger
@@ -79,7 +81,8 @@ router.get("/", optionalAuthenticate, validate(getUsersQuerySchema, "query"), Us
  *         description: User not found
  */
 // GET /api/users/:id
-router.get("/:id", validate(userIdParamSchema, "params"), UserController.getById);
+// optionalAuthenticate: profil tetap publik; email hanya untuk pemilik akun / admin.
+router.get("/:id", optionalAuthenticate, validate(userIdParamSchema, "params"), UserController.getById);
 
 // ── Butuh JWT (self atau admin, dicek di service) ────────────────────────────
 
@@ -129,6 +132,39 @@ router.patch(
     validate(updateUserSchema, "body"),
     UserController.update
 );
+
+/**
+ * @swagger
+ * /api/users/{id}/avatar:
+ *   post:
+ *     summary: Upload foto profil (pemilik akun atau admin)
+ *     description: Gambar di-crop persegi 512x512, dikonversi WebP, disimpan di Supabase Storage; file lama dihapus.
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [avatar]
+ *             properties:
+ *               avatar: { type: string, format: binary, description: "jpg/png/webp, maks 2 MB" }
+ *     responses:
+ *       200:
+ *         description: User terbaru dengan avatar_url baru
+ *       400:
+ *         description: File tidak ada / format salah / terlalu besar
+ *       403:
+ *         description: Bukan pemilik akun
+ */
+router.post("/:id/avatar", authenticate, validate(userIdParamSchema, "params"), uploadAvatar, UserController.uploadAvatar);
 
 /**
  * @swagger

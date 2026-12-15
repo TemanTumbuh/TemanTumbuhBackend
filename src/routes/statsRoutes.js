@@ -1,8 +1,8 @@
 import express from "express";
 import StatsController from "../controllers/statsController.js";
 import authenticate from "../middlewares/authenticate.js";
-import requireRoleId from "../middlewares/requireRoleId.js";
-import { ADMIN_ROLE_ID } from "../constants/roles.js";
+import authorize from "../middlewares/authorize.js";
+import PERMISSIONS from "../constants/permissions.js";
 
 const router = express.Router();
 
@@ -11,7 +11,7 @@ const router = express.Router();
  * /api/v1/stats/users:
  *   get:
  *     summary: Jumlah user
- *     description: Hanya bisa diakses user yang login dengan `role_id` = 1.
+ *     description: Hanya bisa diakses user yang login dengan permission `stats:read`.
  *     tags: [Stats]
  *     security:
  *       - bearerAuth: []
@@ -33,16 +33,16 @@ const router = express.Router();
  *       401:
  *         description: Missing token
  *       403:
- *         description: Token tidak valid, atau role bukan id 1
+ *         description: Tidak punya izin, atau permission stats:read tidak dimiliki
  */
-router.get("/users", authenticate, requireRoleId(ADMIN_ROLE_ID), StatsController.userCount);
+router.get("/users", authenticate, authorize(PERMISSIONS.STATS_READ), StatsController.userCount);
 
 /**
  * @swagger
  * /api/v1/stats/overview:
  *   get:
  *     summary: Ringkasan jumlah user, posting, dan komentar (seluruh user)
- *     description: Hanya bisa diakses user yang login dengan `role_id` = 1.
+ *     description: Hanya bisa diakses user yang login dengan permission `stats:read`.
  *     tags: [Stats]
  *     security:
  *       - bearerAuth: []
@@ -69,8 +69,8 @@ router.get("/users", authenticate, requireRoleId(ADMIN_ROLE_ID), StatsController
  *       401:
  *         description: Missing token
  *       403:
- *         description: Token tidak valid, atau role bukan id 1
+ *         description: Tidak punya izin, atau permission stats:read tidak dimiliki
  */
-router.get("/overview", authenticate, requireRoleId(ADMIN_ROLE_ID), StatsController.overview);
+router.get("/overview", authenticate, authorize(PERMISSIONS.STATS_READ), StatsController.overview);
 
 export default router;

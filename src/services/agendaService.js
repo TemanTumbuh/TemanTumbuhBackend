@@ -18,7 +18,10 @@ function formatAgenda(row) {
         title: row.title,
         day: row.day,
         time: toHHMM(row.event_time),
+        endTime: row.end_time ? toHHMM(row.end_time) : null,
         location: row.location,
+        description: row.description ?? null,
+        joinUrl: row.join_url ?? null,
         status: row.status,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
@@ -60,8 +63,10 @@ const AgendaService = {
         return formatAgenda(row);
     },
 
-    async createAgenda({ title, day, time, location, status }, reqUser) {
-        const row = await AgendaModel.create({ title, day, time, location, status, createdBy: reqUser.id });
+    async createAgenda({ title, day, time, endTime, location, description, joinUrl, status }, reqUser) {
+        const row = await AgendaModel.create({
+            title, day, time, endTime, location, description, joinUrl, status, createdBy: reqUser.id,
+        });
         return formatAgenda(row);
     },
 
@@ -70,8 +75,19 @@ const AgendaService = {
         if (body.title !== undefined) fields.title = body.title;
         if (body.day !== undefined) fields.day = body.day;
         if (body.time !== undefined) fields.event_time = body.time;
+        if (body.endTime !== undefined) fields.end_time = body.endTime;
         if (body.location !== undefined) fields.location = body.location;
+        if (body.description !== undefined) fields.description = body.description;
+        if (body.joinUrl !== undefined) fields.join_url = body.joinUrl;
         if (body.status !== undefined) fields.status = body.status;
+
+        if (fields.end_time || fields.event_time) {
+            const current = await AgendaModel.getById(id);
+            if (!current) throw httpError(404, "Agenda tidak ditemukan.");
+            const start = fields.event_time ?? toHHMM(current.event_time);
+            const end = fields.end_time === undefined ? (current.end_time ? toHHMM(current.end_time) : null) : fields.end_time;
+            if (end && end <= start) throw httpError(400, "endTime harus lebih besar dari time.");
+        }
 
         const row = await AgendaModel.update(id, fields);
         if (!row) throw httpError(404, "Agenda tidak ditemukan.");

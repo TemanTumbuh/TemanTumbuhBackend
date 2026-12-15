@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import RbacService from "../services/rbacService.js";
+import { verifyAccessToken } from "../utils/jwt.js";
 
 /**
  * Middleware: verifikasi JWT dari header Authorization, lalu muat role & permission
@@ -26,9 +27,11 @@ const authenticate = async (req, res, next) => {
 
     let decoded;
     try {
-        decoded = jwt.verify(token, process.env.JWT_SECRET || "default_secret");
+        decoded = verifyAccessToken(token);
     } catch {
-        return res.status(403).json({
+        // 401 (bukan 403): FE menjalankan refresh token hanya saat menerima 401.
+        // 403 dipakai untuk izin kurang (authorize) dan akun nonaktif.
+        return res.status(401).json({
             success: false,
             message: "Token tidak valid atau sudah kedaluwarsa.",
         });
@@ -40,6 +43,12 @@ const authenticate = async (req, res, next) => {
             return res.status(401).json({
                 success: false,
                 message: "User tidak ditemukan. Silakan login ulang.",
+            });
+        }
+        if (access.isActive === false) {
+            return res.status(403).json({
+                success: false,
+                message: "Akun Anda dinonaktifkan.",
             });
         }
         req.user = { ...decoded, ...access };
@@ -59,9 +68,9 @@ const optionalAuthenticate = async (req, res, next) => {
     if (!authHeader || !authHeader.startsWith("Bearer ")) return next();
 
     try {
-        const decoded = jwt.verify(authHeader.split(" ")[1], process.env.JWT_SECRET || "default_secret");
+        const decoded = verifyAccessToken(authHeader.split(" ")[1]);
         const access = await RbacService.getUserAccess(decoded.id);
-        if (access) req.user = { ...decoded, ...access };
+        if (access && access.isActive !== false) req.user = { ...decoded, ...access };
     } catch (err) {
         // Token rusak/kedaluwarsa -> anonim. Error DB tetap diteruskan.
         if (!(err instanceof jwt.JsonWebTokenError)) return next(err);

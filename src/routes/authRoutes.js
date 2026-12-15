@@ -8,7 +8,11 @@ import {
     refreshTokenBodySchema,
     googleCallbackQuerySchema,
     exchangeCodeSchema,
+    forgotPasswordSchema,
+    resetPasswordSchema,
+    verifyResetTokenSchema,
 } from "../schemas/authSchema.js";
+import limiters from "../middlewares/rateLimit.js";
 
 const router = express.Router();
 
@@ -38,7 +42,7 @@ const router = express.Router();
  *       409:
  *         description: Email or username already exists
  */
-router.post("/register", validate(registerSchema, "body"), AuthController.register);
+router.post("/register", limiters.register, validate(registerSchema, "body"), AuthController.register);
 
 /**
  * @swagger
@@ -64,7 +68,7 @@ router.post("/register", validate(registerSchema, "body"), AuthController.regist
  *       401:
  *         description: Invalid credentials, or account uses another provider
  */
-router.post("/login", validate(loginSchema, "body"), AuthController.login);
+router.post("/login", limiters.login, validate(loginSchema, "body"), AuthController.login);
 
 /**
  * @swagger
@@ -89,7 +93,7 @@ router.post("/login", validate(loginSchema, "body"), AuthController.login);
  *       401:
  *         description: Refresh token invalid, revoked, or expired
  */
-router.post("/refresh", validate(refreshTokenBodySchema, "body"), AuthController.refresh);
+router.post("/refresh", limiters.refresh, validate(refreshTokenBodySchema, "body"), AuthController.refresh);
 
 /**
  * @swagger
@@ -191,6 +195,92 @@ router.get("/callback", validate(googleCallbackQuerySchema, "query"), AuthContro
  *       401:
  *         description: Code invalid, already used, or expired
  */
-router.post("/exchange", validate(exchangeCodeSchema, "body"), AuthController.exchange);
+router.post("/exchange", limiters.exchange, validate(exchangeCodeSchema, "body"), AuthController.exchange);
+
+/**
+ * @swagger
+ * /auth/logout-all:
+ *   post:
+ *     summary: Keluar dari semua perangkat (cabut semua refresh token)
+ *     tags: [Auth]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Semua sesi dicabut
+ */
+router.post("/logout-all", authenticate, AuthController.logoutAll);
+
+/**
+ * @swagger
+ * /auth/forgot-password:
+ *   post:
+ *     summary: Minta tautan reset kata sandi
+ *     description: Selalu membalas 200 agar tidak membocorkan apakah email terdaftar. Rate limit 5/jam per IP.
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [email]
+ *             properties:
+ *               email: { type: string, format: email }
+ *     responses:
+ *       200:
+ *         description: Permintaan diterima
+ *       429:
+ *         description: Terlalu banyak percobaan
+ */
+router.post("/forgot-password", limiters.forgotPassword, validate(forgotPasswordSchema, "body"), AuthController.forgotPassword);
+
+/**
+ * @swagger
+ * /auth/reset-password/verify:
+ *   post:
+ *     summary: Cek apakah token reset masih valid
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [token]
+ *             properties:
+ *               token: { type: string }
+ *     responses:
+ *       200:
+ *         description: Token valid
+ *       400:
+ *         description: Token tidak valid / kedaluwarsa
+ */
+router.post("/reset-password/verify", limiters.resetPassword, validate(verifyResetTokenSchema, "body"), AuthController.verifyResetToken);
+
+/**
+ * @swagger
+ * /auth/reset-password:
+ *   post:
+ *     summary: Set kata sandi baru memakai token reset
+ *     description: Token sekali pakai. Semua refresh token user dicabut setelah berhasil.
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [token, password]
+ *             properties:
+ *               token: { type: string }
+ *               password: { type: string, minLength: 8, maxLength: 72 }
+ *     responses:
+ *       200:
+ *         description: Kata sandi diubah
+ *       400:
+ *         description: Token tidak valid / kedaluwarsa
+ */
+router.post("/reset-password", limiters.resetPassword, validate(resetPasswordSchema, "body"), AuthController.resetPassword);
 
 export default router;

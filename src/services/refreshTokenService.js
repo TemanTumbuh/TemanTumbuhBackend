@@ -49,11 +49,13 @@ const RefreshTokenService = {
         return { userId: decoded.id, tokenHash };
     },
 
-    // Rotasi: hapus token lama, terbitkan token baru untuk user yang sama.
+    // Rotasi: terbitkan token baru DULU, baru hapus yang lama. Jika issue() gagal,
+    // sesi lama tetap utuh (user tidak ter-logout karena error server).
     async rotate(oldToken) {
         const { userId, tokenHash } = await this.verify(oldToken);
+        const newToken = await this.issue(userId);
         await RefreshTokenModel.removeByTokenHash(tokenHash);
-        return this.issue(userId);
+        return newToken;
     },
 
     // Logout: cabut satu refresh token (device saat ini).

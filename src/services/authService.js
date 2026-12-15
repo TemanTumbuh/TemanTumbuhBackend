@@ -2,21 +2,53 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import UserService from "./userService.js";
+import RbacService from "./rbacService.js";
 import RefreshTokenService from "./refreshTokenService.js";
 import OauthExchangeCodeModel from "../models/oauthExchangeCodeModel.js";
 import UserModel from "../models/userModel.js";
+import RefreshTokenModel from "../models/refreshTokenModel.js";
+import PasswordResetTokenModel from "../models/passwordResetTokenModel.js";
 import googleOAuthClient from "../config/google.js";
+import { OAUTH_STATE_SECRET } from "../config/secrets.js";
 import { signAccessToken } from "../utils/jwt.js";
+import { sendPasswordResetEmail } from "../utils/mailer.js";
 
-const OAUTH_STATE_SECRET = process.env.OAUTH_STATE_SECRET || "oauth_state_secret";
 const EXCHANGE_CODE_TTL_MS = 60_000; // 60s
+const PASSWORD_RESET_TTL_MIN = Number(process.env.PASSWORD_RESET_TTL_MIN ?? 30);
+
+function hashToken(token) {
+    return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+// Akun yang dinonaktifkan admin tidak boleh login / refresh / exchange.
+function assertActive(user) {
+    if (user.is_active === false) {
+        const err = new Error("Akun Anda dinonaktifkan.");
+        err.status = 403;
+        throw err;
+    }
+}
 
 // Mapping user row -> payload JWT (dipakai baik untuk login password maupun Google).
 function tokenPayload(user) {
     return { id: user.id, email: user.email };
 }
 
+// Role & permission dibaca dari DB (RbacService) agar FE bisa menjaga route /admin dan menyembunyikan tombol.
+async function accessOf(userId) {
+    const access = await RbacService.getUserAccess(userId);
+    return {
+        role: access?.role ?? null,
+        isSuperadmin: access?.isSuperadmin ?? false,
+        permissions: access?.permissions ?? [],
+    };
+}
+
 // user row (raw, punya password_hash) -> shape publik yang aman dikirim ke client.
+async function publicUserWithAccess(user) {
+    return { ...publicUser(user), ...(await accessOf(user.id)) };
+}
+
 function publicUser(user) {
     return {
         id: user.id,
@@ -75,7 +107,7 @@ const AuthService = {
         const user = await UserService.createLocalUser({ username, email, password_hash });
 
         const tokens = await issueTokens(user);
-        return { user: publicUser(user), ...tokens };
+        return { user: await publicUserWithAccess(user), ...tokens };
     },
 
     // Login email/password.
@@ -100,9 +132,10 @@ const AuthService = {
             throw err;
         }
 
+        assertActive(user);
         await UserModel.updateLastLogin(user.id);
         const tokens = await issueTokens(user);
-        return { user: publicUser(user), ...tokens };
+        return { user: await publicUserWithAccess(user), ...tokens };
     },
 
     // Tukar refresh token lama dengan pasangan access+refresh baru (rotation).
@@ -121,6 +154,7 @@ const AuthService = {
             throw err;
         }
 
+        assertActive(user);
         const newRefreshToken = await RefreshTokenService.rotate(oldRefreshToken);
         const accessToken = signAccessToken(tokenPayload(user));
         return { accessToken, refreshToken: newRefreshToken };
@@ -132,9 +166,67 @@ const AuthService = {
         await RefreshTokenService.revoke(refreshToken);
     },
 
+    // POST /auth/logout-all - cabut semua refresh token user (semua perangkat).
+    async logoutAll(userId) {
+        await RefreshTokenModel.removeAllForUser(userId);
+    },
+
     // GET /auth/me
     async me(userId) {
-        return UserService.getUserById(userId);
+        const user = await UserService.getUserById(userId, { includeEmail: true });
+        return { ...user, ...(await accessOf(userId)) };
+    },
+
+    // ── Lupa / reset password ───────────────────────────────────────────────
+
+    // Selalu "berhasil" ke client (tidak membocorkan apakah email terdaftar).
+    // Hanya akun provider 'local' yang menerima email reset.
+    async forgotPassword(email) {
+        const user = await UserService.findByEmailRaw(email);
+        if (!user || user.provider !== "local" || user.is_active === false) return;
+
+        const token = crypto.randomBytes(32).toString("hex");
+        await PasswordResetTokenModel.removeAllForUser(user.id); // hanya 1 token aktif per user
+        await PasswordResetTokenModel.create({
+            userId: user.id,
+            tokenHash: hashToken(token),
+            expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MIN * 60_000),
+        });
+
+        const base = (process.env.FRONTEND_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+        await sendPasswordResetEmail({
+            to: user.email,
+            resetUrl: `${base}/reset-password/${token}`,
+            ttlMinutes: PASSWORD_RESET_TTL_MIN,
+        });
+    },
+
+    async _findValidResetToken(token) {
+        const record = await PasswordResetTokenModel.findByTokenHash(hashToken(token));
+        if (!record || new Date(record.expires_at) < new Date()) {
+            if (record) await PasswordResetTokenModel.removeByTokenHash(record.token_hash);
+            const err = new Error("Token reset tidak valid atau sudah kedaluwarsa.");
+            err.status = 400;
+            throw err;
+        }
+        return record;
+    },
+
+    // POST /auth/reset-password/verify - dipakai halaman FE sebelum menampilkan form.
+    async verifyResetToken(token) {
+        await this._findValidResetToken(token);
+        return { valid: true };
+    },
+
+    // POST /auth/reset-password - set password baru, token sekali pakai, semua sesi dicabut.
+    async resetPassword({ token, password }) {
+        const record = await this._findValidResetToken(token);
+        await PasswordResetTokenModel.removeByTokenHash(record.token_hash);
+
+        const password_hash = await bcrypt.hash(password, 10);
+        await UserModel.update(record.user_id, { password_hash });
+        await RefreshTokenModel.removeAllForUser(record.user_id);
+        await PasswordResetTokenModel.removeAllForUser(record.user_id);
     },
 
     // ── Google SSO ──────────────────────────────────────────────────────────
@@ -256,8 +348,9 @@ const AuthService = {
             throw err;
         }
 
+        assertActive(user);
         const tokens = await issueTokens(user);
-        return { user: publicUser(user), ...tokens };
+        return { user: await publicUserWithAccess(user), ...tokens };
     },
 };
 

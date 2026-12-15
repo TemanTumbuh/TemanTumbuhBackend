@@ -48,6 +48,50 @@ class AuthController {
         }
     }
 
+    // POST /auth/logout-all
+    static async logoutAll(req, res) {
+        try {
+            await AuthService.logoutAll(req.user.id);
+            return res.status(200).json({ success: true, message: "Berhasil keluar dari semua perangkat." });
+        } catch (err) {
+            return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Terjadi kesalahan server." });
+        }
+    }
+
+    // POST /auth/forgot-password
+    static async forgotPassword(req, res) {
+        try {
+            await AuthService.forgotPassword(req.body.email);
+        } catch (err) {
+            // Jangan bocorkan hasil ke client; cukup log (mis. gagal kirim email).
+            console.error("[AuthController.forgotPassword]", err);
+        }
+        return res.status(200).json({
+            success: true,
+            message: "Jika email terdaftar, tautan reset kata sandi telah dikirim.",
+        });
+    }
+
+    // POST /auth/reset-password/verify
+    static async verifyResetToken(req, res) {
+        try {
+            const data = await AuthService.verifyResetToken(req.body.token);
+            return res.status(200).json({ success: true, data });
+        } catch (err) {
+            return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Terjadi kesalahan server." });
+        }
+    }
+
+    // POST /auth/reset-password
+    static async resetPassword(req, res) {
+        try {
+            await AuthService.resetPassword(req.body);
+            return res.status(200).json({ success: true, message: "Kata sandi berhasil diubah. Silakan login." });
+        } catch (err) {
+            return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Terjadi kesalahan server." });
+        }
+    }
+
     // GET /auth/me
     static async me(req, res) {
         try {

@@ -50,7 +50,7 @@ const CategoryController = {
     async remove(req, res) {
         try {
             await CategoryService.deleteCategory(req.params.id);
-            return res.status(200).json({ success: true, message: "Kategori berhasil dihapus." });
+            return res.status(204).send();
         } catch (err) {
             return handleError(res, err, "CategoryController.remove");
         }

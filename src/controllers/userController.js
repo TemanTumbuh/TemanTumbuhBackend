@@ -2,8 +2,12 @@ import UserService from "../services/userService.js";
 import PERMISSIONS from "../constants/permissions.js";
 import { can } from "../utils/rbac.js";
 
+// Pemegang izin admin boleh melihat PII (email) user lain.
+const canSeeAllEmails = (user) =>
+    can(user, PERMISSIONS.USERS_READ_INACTIVE) || can(user, PERMISSIONS.USERS_UPDATE_ANY);
+
 const UserController = {
-    // GET /api/users
+    // GET /api/users (wajib login)
     async getAll(req, res) {
         try {
             const { page, limit, order, orderBy, search, searchBy } = req.query;
@@ -16,8 +20,9 @@ const UserController = {
                 search,
                 searchBy,
                 includeInactive: canSeeInactive,
+                includeEmail: canSeeAllEmails(req.user),
             });
-            return res.status(200).json(result);
+            return res.status(200).json({ success: true, ...result });
         } catch (err) {
             console.error("[UserController.getAll]", err);
             return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Internal server error" });
@@ -27,7 +32,8 @@ const UserController = {
     // GET /api/users/:id
     async getById(req, res) {
         try {
-            const user = await UserService.getUserById(req.params.id);
+            const includeEmail = req.user?.id === req.params.id || canSeeAllEmails(req.user);
+            const user = await UserService.getUserById(req.params.id, { includeEmail });
             return res.status(200).json({ success: true, data: user });
         } catch (err) {
             return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Internal server error" });
@@ -40,6 +46,17 @@ const UserController = {
             const user = await UserService.updateUser(req.params.id, req.body, req.user);
             return res.status(200).json({ success: true, message: "User berhasil diperbarui.", data: user });
         } catch (err) {
+            return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Internal server error" });
+        }
+    },
+
+    // POST /api/users/:id/avatar
+    async uploadAvatar(req, res) {
+        try {
+            const user = await UserService.updateAvatar(req.params.id, req.file, req.user);
+            return res.status(200).json({ success: true, message: "Foto profil berhasil diperbarui.", data: user });
+        } catch (err) {
+            if (!err.status) console.error("[UserController.uploadAvatar]", err);
             return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Internal server error" });
         }
     },

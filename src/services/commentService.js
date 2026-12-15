@@ -3,13 +3,16 @@ import PERMISSIONS from "../constants/permissions.js";
 import { can } from "../utils/rbac.js";
 
 const CommentService = {
-    async getComments(postId, { limit, cursor } = {}) {
+    async getComments(postId, { limit, cursor, parentId } = {}) {
         const parsedLimit = Math.min(parseInt(limit) || 20, 50);
-        const comments = await CommentModel.getByPostId(postId, { limit: parsedLimit + 1, cursor });
+        const comments = await CommentModel.getByPostId(postId, { limit: parsedLimit + 1, cursor, parentId });
 
         const hasMore = comments.length > parsedLimit;
         const items = hasMore ? comments.slice(0, parsedLimit) : comments;
         const nextCursor = hasMore ? items[items.length - 1].id : null;
+
+        // Komentar tingkat atas membawa repliesCount; balasan selalu 0 (satu tingkat saja).
+        const replyCounts = parentId ? new Map() : await CommentModel.countRepliesByParents(items.map((c) => c.id));
 
         return {
             comments: items.map((c) => ({
@@ -17,6 +20,7 @@ const CommentService = {
                 content: c.content,
                 createdAt: c.created_at,
                 parentId: c.parent_id,
+                repliesCount: replyCounts.get(c.id) ?? 0,
                 author: c.users
                     ? {
                         id: c.users.id,
@@ -29,17 +33,32 @@ const CommentService = {
         };
     },
 
-    async createComment(postId, userId, content) {
+    async createComment(postId, userId, content, parentId = null) {
         if (!content || content.trim() === "") {
             const err = new Error("Komentar tidak boleh kosong.");
             err.status = 400;
             throw err;
         }
 
+        if (parentId) {
+            const parent = await CommentModel.getById(parentId);
+            if (!parent || parent.post_id !== postId) {
+                const err = new Error("Komentar yang dibalas tidak ditemukan di post ini.");
+                err.status = 404;
+                throw err;
+            }
+            if (parent.parent_id) {
+                const err = new Error("Balasan hanya satu tingkat. Balas komentar tingkat atas.");
+                err.status = 400;
+                throw err;
+            }
+        }
+
         const comment = await CommentModel.create({
             postId,
             userId,
             content: content.trim(),
+            parentId,
         });
 
         const count = await CommentModel.countByPost(postId);
@@ -50,6 +69,7 @@ const CommentService = {
                 content: comment.content,
                 createdAt: comment.created_at,
                 parentId: comment.parent_id,
+                repliesCount: 0,
                 author: comment.users
                     ? {
                         id: comment.users.id,

@@ -1,22 +1,22 @@
 import express from "express";
 import FaqController from "../controllers/faqController.js";
 import authenticate from "../middlewares/authenticate.js";
-import requireRoleId from "../middlewares/requireRoleId.js";
+import authorize from "../middlewares/authorize.js";
+import PERMISSIONS from "../constants/permissions.js";
 import validate from "../middlewares/validate.js";
-import { ADMIN_ROLE_ID } from "../constants/roles.js";
 import { faqIdParamSchema, createFaqSchema, updateFaqSchema } from "../schemas/faqSchema.js";
 
 const router = express.Router();
 
-// Seluruh endpoint FAQ hanya untuk admin (role id 1).
-router.use(authenticate, requireRoleId(ADMIN_ROLE_ID));
+// GET publik (FAQ tampil di Beranda untuk pengunjung). Tulis butuh permission faqs:manage.
+const manage = [authenticate, authorize(PERMISSIONS.FAQS_MANAGE)];
 
 /**
  * @swagger
  * /api/v1/faqs:
  *   get:
- *     summary: Daftar FAQ (admin)
- *     description: Hanya bisa diakses user yang login dengan `role_id` = 1. `meta` dipakai untuk kartu Total Questions dan Last Updated.
+ *     summary: Daftar FAQ (publik)
+ *     description: Publik, tanpa login. `meta` dipakai untuk kartu Total Questions dan Last Updated.
  *     tags: [FAQs]
  *     security:
  *       - bearerAuth: []
@@ -82,7 +82,7 @@ router.get("/", FaqController.list);
  *       403:
  *         description: Token tidak valid, atau role bukan id 1
  */
-router.post("/", validate(createFaqSchema, "body"), FaqController.create);
+router.post("/", ...manage, validate(createFaqSchema, "body"), FaqController.create);
 
 /**
  * @swagger
@@ -120,7 +120,7 @@ router.post("/", validate(createFaqSchema, "body"), FaqController.create);
  *       404:
  *         description: FAQ tidak ditemukan
  */
-router.patch("/:id", validate(faqIdParamSchema, "params"), validate(updateFaqSchema, "body"), FaqController.update);
+router.patch("/:id", ...manage, validate(faqIdParamSchema, "params"), validate(updateFaqSchema, "body"), FaqController.update);
 
 /**
  * @swagger
@@ -136,13 +136,13 @@ router.patch("/:id", validate(faqIdParamSchema, "params"), validate(updateFaqSch
  *         required: true
  *         schema: { type: string, format: uuid }
  *     responses:
- *       200:
- *         description: FAQ dihapus
+ *       204:
+ *         description: FAQ dihapus (tanpa body)
  *       403:
  *         description: Token tidak valid, atau role bukan id 1
  *       404:
  *         description: FAQ tidak ditemukan
  */
-router.delete("/:id", validate(faqIdParamSchema, "params"), FaqController.remove);
+router.delete("/:id", ...manage, validate(faqIdParamSchema, "params"), FaqController.remove);
 
 export default router;

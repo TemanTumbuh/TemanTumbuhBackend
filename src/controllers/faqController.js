@@ -40,7 +40,7 @@ const FaqController = {
     async remove(req, res) {
         try {
             await FaqService.deleteFaq(req.params.id);
-            return res.status(200).json({ success: true, message: "FAQ berhasil dihapus." });
+            return res.status(204).send();
         } catch (err) {
             return handleError(res, err, "FaqController.remove");
         }

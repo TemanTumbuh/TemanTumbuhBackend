@@ -27,6 +27,7 @@ const listPostsQuerySchema = z.object({
     limit: limitInputSchema,
     cursor: uuidSchema.optional(),
     categoryId: categoryIdInputSchema,
+    userId: uuidSchema.optional(), // N7: riwayat post satu user (profil)
 });
 
 // ---- GET /api/v1/posts/:id, PATCH /api/v1/posts/:id, DELETE /api/v1/posts/:id ----
@@ -49,9 +50,39 @@ const updatePostSchema = z.object({
     categoryId: categoryIdInputSchema,
 });
 
+// ---- DELETE /api/v1/posts/:id/media/:mediaId ----
+const postMediaParamSchema = z.object({
+    id: uuidSchema,
+    mediaId: uuidSchema,
+});
+
+// ---- PUT /api/v1/posts/:id/media/order ----
+const reorderMediaSchema = z.object({
+    order: z.array(uuidSchema).min(1).max(3),
+});
+
 // ---- POST /api/v1/posts/:id/comments ----
 const createCommentSchema = z.object({
     content: z.string().min(1, "Komentar tidak boleh kosong.").max(1000, "Komentar maksimal 1000 karakter."),
+    // N17: balas komentar. Harus komentar tingkat atas di post yang sama (satu tingkat saja).
+    parentId: uuidSchema.nullable().optional(),
 });
 
-export { listPostsQuerySchema, postIdParamSchema, createPostSchema, updatePostSchema, createCommentSchema };
+// ---- GET /api/v1/posts/:id/comments ----
+// Tanpa parentId: komentar tingkat atas (dengan repliesCount). Dengan parentId: balasan komentar itu.
+const listCommentsQuerySchema = z.object({
+    limit: limitInputSchema,
+    cursor: uuidSchema.optional(),
+    parentId: uuidSchema.optional(),
+});
+
+export {
+    listPostsQuerySchema,
+    postIdParamSchema,
+    postMediaParamSchema,
+    createPostSchema,
+    updatePostSchema,
+    reorderMediaSchema,
+    createCommentSchema,
+    listCommentsQuerySchema,
+};

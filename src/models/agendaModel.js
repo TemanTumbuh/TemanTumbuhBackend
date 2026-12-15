@@ -1,6 +1,7 @@
 import supabase from "../config/supabase.js";
 
-const COLUMNS = "id, title, day, event_time, location, status, created_by, created_at, updated_at";
+const COLUMNS =
+    "id, title, day, event_time, end_time, location, description, join_url, status, created_by, created_at, updated_at";
 
 const AgendaModel = {
     // status: "published" | "draft" | "all". Urutan hari/jam diatur di service.
@@ -19,10 +20,20 @@ const AgendaModel = {
         return data;
     },
 
-    async create({ title, day, time, location, status, createdBy }) {
+    async create({ title, day, time, endTime, location, description, joinUrl, status, createdBy }) {
         const { data, error } = await supabase
             .from("agendas")
-            .insert({ title, day, event_time: time, location, status, created_by: createdBy ?? null })
+            .insert({
+                title,
+                day,
+                event_time: time,
+                end_time: endTime ?? null,
+                location,
+                description: description ?? null,
+                join_url: joinUrl ?? null,
+                status,
+                created_by: createdBy ?? null,
+            })
             .select(COLUMNS)
             .single();
         if (error) throw error;

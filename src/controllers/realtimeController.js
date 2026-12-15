@@ -2,8 +2,12 @@ import RealtimeService from "../services/realtimeService.js";
 
 const RealtimeController = {
     getConfig(req, res) {
-        const config = RealtimeService.getChannelConfig();
-        return res.status(200).json({ success: true, data: config });
+        try {
+            const config = RealtimeService.getChannelConfig();
+            return res.status(200).json({ success: true, data: config });
+        } catch (err) {
+            return res.status(err.status ?? 500).json({ success: false, message: err.message });
+        }
     },
 };
 

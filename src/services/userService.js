@@ -1,5 +1,8 @@
 import UserModel from "../models/userModel.js";
 import RbacService from "./rbacService.js";
+import RefreshTokenModel from "../models/refreshTokenModel.js";
+import MediaService from "./mediaService.js";
+import crypto from "crypto";
 import PERMISSIONS from "../constants/permissions.js";
 import { can } from "../utils/rbac.js";
 
@@ -9,12 +12,12 @@ const SELF_PATCHABLE_FIELDS = ["username", "bio", "avatar_url", "place_id"];
 // is_active butuh permission users:manage_status. role_id TIDAK diubah lewat PATCH ini,
 // gunakan PUT /api/users/:id/role (permission users:assign_role).
 
-// Mapping raw DB row -> response JSON (password_hash tidak pernah disertakan)
-function formatUser(row) {
-    return {
+// Mapping raw DB row -> response JSON (password_hash tidak pernah disertakan).
+// email adalah PII: hanya disertakan jika includeEmail (pemilik akun atau admin).
+function formatUser(row, { includeEmail = false } = {}) {
+    const out = {
         id: row.id,
         username: row.username,
-        email: row.email,
         bio: row.bio,
         avatar_url: row.avatar_url,
         is_active: row.is_active,
@@ -23,6 +26,8 @@ function formatUser(row) {
         created_at: row.created_at,
         last_login: row.last_login,
     };
+    if (includeEmail) out.email = row.email;
+    return out;
 }
 
 const UserService = {
@@ -99,7 +104,13 @@ const UserService = {
     },
 
     // GET /api/users - list dengan pagination, search, sort.
-    async listUsers({ page, limit, order, orderBy, search, searchBy, includeInactive }) {
+    async listUsers({ page, limit, order, orderBy, search, searchBy, includeInactive, includeEmail }) {
+        if (searchBy === "email" && !includeEmail) {
+            const err = new Error("Pencarian berdasarkan email hanya untuk admin.");
+            err.status = 403;
+            throw err;
+        }
+
         const parsedPage = Math.max(parseInt(page) || 0, 0);
         const rawLimit = limit === undefined ? 20 : parseInt(limit);
         const parsedLimit = Number.isNaN(rawLimit) ? 20 : Math.max(rawLimit, 0);
@@ -121,20 +132,20 @@ const UserService = {
         const totalPages = parsedLimit > 0 ? Math.ceil(total / parsedLimit) : 1;
 
         return {
-            data: data.map(formatUser),
+            data: data.map((u) => formatUser(u, { includeEmail })),
             meta: { page: parsedPage, limit: parsedLimit, total, totalPages },
         };
     },
 
     // GET /api/users/:id
-    async getUserById(id) {
+    async getUserById(id, { includeEmail = false } = {}) {
         const user = await UserModel.getById(id);
         if (!user) {
             const err = new Error("User tidak ditemukan.");
             err.status = 404;
             throw err;
         }
-        return formatUser(user);
+        return formatUser(user, { includeEmail });
     },
 
     // PATCH /api/users/:id - partial update, hanya field yang diizinkan.
@@ -174,12 +185,17 @@ const UserService = {
         }
 
         if (Object.keys(fields).length === 0) {
-            return formatUser(existing);
+            return formatUser(existing, { includeEmail: true });
         }
 
         try {
             const updated = await UserModel.update(id, fields);
-            return formatUser(updated);
+            if (fields.is_active !== undefined) {
+                // Status berubah: buang cache RBAC; jika dinonaktifkan, cabut semua sesi.
+                RbacService.invalidateUser(id);
+                if (fields.is_active === false) await RefreshTokenModel.removeAllForUser(id);
+            }
+            return formatUser(updated, { includeEmail: true });
         } catch (error) {
             if (error.code === "23505") {
                 const err = new Error("username sudah digunakan.");
@@ -188,6 +204,49 @@ const UserService = {
             }
             throw error;
         }
+    },
+
+    // POST /api/users/:id/avatar - upload foto profil (N13).
+    // Pemilik akun (users:update:own) atau pemegang users:update:any.
+    async updateAvatar(id, file, reqUser) {
+        const existing = await UserModel.getById(id);
+        if (!existing) {
+            const err = new Error("User tidak ditemukan.");
+            err.status = 404;
+            throw err;
+        }
+
+        const isOwner = reqUser?.id === id;
+        const allowed =
+            (isOwner && can(reqUser, PERMISSIONS.USERS_UPDATE_OWN)) || can(reqUser, PERMISSIONS.USERS_UPDATE_ANY);
+        if (!allowed) {
+            const err = new Error("Tidak diizinkan mengubah foto user ini.");
+            err.status = 403;
+            throw err;
+        }
+
+        if (!file) {
+            const err = new Error("File avatar harus dikirim (field: avatar).");
+            err.status = 400;
+            throw err;
+        }
+
+        // Key unik per upload -> URL baru, tidak tertahan cache CDN.
+        const webp = await MediaService.convertToAvatar(file.buffer);
+        const key = `avatars/${id}/${crypto.randomUUID()}.webp`;
+        const url = await MediaService.uploadToStorage(webp, key);
+
+        let updated;
+        try {
+            updated = await UserModel.update(id, { avatar_url: url });
+        } catch (error) {
+            MediaService.deleteFromStorage(key);
+            throw error;
+        }
+
+        // Hapus file lama (hanya yang ada di bucket kita; avatar Google / URL lama dibiarkan).
+        MediaService.deleteByUrl(existing.avatar_url);
+        return formatUser(updated, { includeEmail: true });
     },
 
     // DELETE /api/users/:id - hard delete, cascade ditangani DB.

@@ -11,6 +11,15 @@ const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Format waktu h
 const titleSchema = z.string().trim().min(3).max(200);
 const locationSchema = z.string().trim().min(2).max(200);
 const statusSchema = z.enum(["draft", "published"]);
+const descriptionSchema = z.string().trim().max(1000).nullable();
+const endTimeSchema = timeSchema.nullable();
+const joinUrlSchema = z
+    .string()
+    .trim()
+    .url()
+    .max(500)
+    .refine((v) => /^https?:\/\//i.test(v), "joinUrl harus diawali http:// atau https://")
+    .nullable();
 
 // ---- :id pada /api/v1/agendas/:id ----
 const agendaIdParamSchema = z.object({
@@ -23,13 +32,21 @@ const listAgendasQuerySchema = z.object({
 });
 
 // ---- POST /api/v1/agendas ----
-const createAgendaSchema = z.object({
-    title: titleSchema,
-    day: daySchema,
-    time: timeSchema,
-    location: locationSchema,
-    status: statusSchema.optional().default("draft"),
-});
+const createAgendaSchema = z
+    .object({
+        title: titleSchema,
+        day: daySchema,
+        time: timeSchema,
+        endTime: endTimeSchema.optional(),
+        location: locationSchema,
+        description: descriptionSchema.optional(),
+        joinUrl: joinUrlSchema.optional(),
+        status: statusSchema.optional().default("draft"),
+    })
+    .refine((d) => !d.endTime || d.endTime > d.time, {
+        message: "endTime harus lebih besar dari time",
+        path: ["endTime"],
+    });
 
 // ---- PATCH /api/v1/agendas/:id ----
 const updateAgendaSchema = z
@@ -37,7 +54,10 @@ const updateAgendaSchema = z
         title: titleSchema,
         day: daySchema,
         time: timeSchema,
+        endTime: endTimeSchema,
         location: locationSchema,
+        description: descriptionSchema,
+        joinUrl: joinUrlSchema,
         status: statusSchema,
     })
     .partial()

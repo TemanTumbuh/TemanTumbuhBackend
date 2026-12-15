@@ -1,7 +1,7 @@
 import supabase from "../config/supabase.js";
 
 const CommentModel = {
-    async getByPostId(postId, { limit = 20, cursor = null } = {}) {
+    async getByPostId(postId, { limit = 20, cursor = null, parentId = null } = {}) {
         let query = supabase
             .from("comments")
             .select(`
@@ -15,6 +15,9 @@ const CommentModel = {
             .eq("post_id", postId)
             .order("created_at", { ascending: false })
             .limit(limit);
+
+        // Tanpa parentId: hanya komentar tingkat atas. Dengan parentId: balasan komentar itu.
+        query = parentId ? query.eq("parent_id", parentId) : query.is("parent_id", null);
 
         if (cursor) {
             const { data: cursorComment } = await supabase
@@ -53,13 +56,25 @@ const CommentModel = {
         return data;
     },
 
-    async create({ postId, userId, content }) {
+    // Map parent_id -> jumlah balasan, untuk daftar id komentar tingkat atas.
+    async countRepliesByParents(parentIds) {
+        const counts = new Map();
+        if (!parentIds?.length) return counts;
+
+        const { data, error } = await supabase.from("comments").select("parent_id").in("parent_id", parentIds);
+        if (error) throw error;
+        for (const row of data ?? []) counts.set(row.parent_id, (counts.get(row.parent_id) ?? 0) + 1);
+        return counts;
+    },
+
+    async create({ postId, userId, content, parentId = null }) {
         const { data, error } = await supabase
             .from("comments")
             .insert({
                 post_id: postId,
                 user_id: userId,
                 content,
+                parent_id: parentId,
             })
             .select(`
                 id,

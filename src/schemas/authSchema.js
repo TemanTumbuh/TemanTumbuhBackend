@@ -35,4 +35,29 @@ const exchangeCodeSchema = z.object({
     code: z.string().min(1),
 });
 
-export { registerSchema, loginSchema, refreshTokenBodySchema, googleCallbackQuerySchema, exchangeCodeSchema };
+// ---- POST /auth/forgot-password ----
+const forgotPasswordSchema = z.object({
+    email: z.string().email().max(255),
+});
+
+// ---- POST /auth/reset-password ----
+const resetPasswordSchema = z.object({
+    token: z.string().min(1).max(256),
+    password: z.string().min(8).max(72),
+});
+
+// ---- POST /auth/reset-password/verify ----
+const verifyResetTokenSchema = z.object({
+    token: z.string().min(1).max(256),
+});
+
+export {
+    registerSchema,
+    loginSchema,
+    refreshTokenBodySchema,
+    googleCallbackQuerySchema,
+    exchangeCodeSchema,
+    forgotPasswordSchema,
+    resetPasswordSchema,
+    verifyResetTokenSchema,
+};

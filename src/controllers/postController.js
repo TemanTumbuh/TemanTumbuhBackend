@@ -4,8 +4,8 @@ const PostController = {
     // GET /api/v1/posts
     async getAll(req, res) {
         try {
-            const { limit, cursor, categoryId } = req.query;
-            const result = await PostService.getAllPosts({ limit, cursor, categoryId });
+            const { limit, cursor, categoryId, userId } = req.query;
+            const result = await PostService.getAllPosts({ limit, cursor, categoryId, userId, viewerId: req.user?.id });
 
             return res.status(200).json({ success: true, data: result });
         } catch (err) {
@@ -17,7 +17,7 @@ const PostController = {
     // GET /api/v1/posts/:id
     async getById(req, res) {
         try {
-            const post = await PostService.getPostById(req.params.id);
+            const post = await PostService.getPostById(req.params.id, req.user?.id);
             return res.status(200).json({ success: true, data: post });
         } catch (err) {
             return res.status(err.status ?? 500).json({ success: false, message: err.message });
@@ -29,7 +29,7 @@ const PostController = {
     async remove(req, res) {
         try {
             await PostService.deletePost(req.params.id, req.user);
-            return res.status(200).json({ success: true, message: "Post berhasil dihapus." });
+            return res.status(204).send();
         } catch (err) {
             return res.status(err.status ?? 500).json({ success: false, message: err.message });
         }
@@ -46,6 +46,36 @@ const PostController = {
                 req.user
             );
             return res.status(200).json({ success: true, message: "Post berhasil diperbarui.", data: post });
+        } catch (err) {
+            return res.status(err.status ?? 500).json({ success: false, message: err.message });
+        }
+    },
+
+    // POST /api/v1/posts/:id/media
+    async addMedia(req, res) {
+        try {
+            const post = await PostService.addMedia(req.params.id, req.files ?? [], req.user);
+            return res.status(201).json({ success: true, message: "Gambar berhasil ditambahkan.", data: post });
+        } catch (err) {
+            return res.status(err.status ?? 500).json({ success: false, message: err.message });
+        }
+    },
+
+    // DELETE /api/v1/posts/:id/media/:mediaId
+    async removeMedia(req, res) {
+        try {
+            const post = await PostService.removeMedia(req.params.id, req.params.mediaId, req.user);
+            return res.status(200).json({ success: true, message: "Gambar berhasil dihapus.", data: post });
+        } catch (err) {
+            return res.status(err.status ?? 500).json({ success: false, message: err.message });
+        }
+    },
+
+    // PUT /api/v1/posts/:id/media/order
+    async reorderMedia(req, res) {
+        try {
+            const post = await PostService.reorderMedia(req.params.id, req.body.order, req.user);
+            return res.status(200).json({ success: true, message: "Urutan gambar diperbarui.", data: post });
         } catch (err) {
             return res.status(err.status ?? 500).json({ success: false, message: err.message });
         }

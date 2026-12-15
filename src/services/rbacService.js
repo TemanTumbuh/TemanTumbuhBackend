@@ -6,7 +6,7 @@ import RoleModel from "../models/roleModel.js";
 // perubahan lewat SQL manual atau instance server lain.
 const CACHE_TTL_MS = Number(process.env.RBAC_CACHE_TTL_MS ?? 30_000);
 
-const userRoleCache = new Map(); // userId -> { roleId, expires }
+const userRoleCache = new Map(); // userId -> { roleId, isActive, expires }
 const roleAccessCache = new Map(); // roleId | "default" -> { access, expires }
 
 const EMPTY_ACCESS = Object.freeze({
@@ -28,18 +28,19 @@ function toAccess(roleRow) {
 
 async function getUserRoleId(userId) {
     const hit = userRoleCache.get(userId);
-    if (hit && hit.expires > Date.now()) return { found: true, roleId: hit.roleId };
+    if (hit && hit.expires > Date.now()) return { found: true, roleId: hit.roleId, isActive: hit.isActive };
 
     const { data, error } = await supabase
         .from("users")
-        .select("role_id")
+        .select("role_id, is_active")
         .eq("id", userId)
         .maybeSingle();
     if (error) throw error;
-    if (!data) return { found: false, roleId: null };
+    if (!data) return { found: false, roleId: null, isActive: false };
 
-    userRoleCache.set(userId, { roleId: data.role_id, expires: Date.now() + CACHE_TTL_MS });
-    return { found: true, roleId: data.role_id };
+    const isActive = data.is_active !== false;
+    userRoleCache.set(userId, { roleId: data.role_id, isActive, expires: Date.now() + CACHE_TTL_MS });
+    return { found: true, roleId: data.role_id, isActive };
 }
 
 async function getRoleAccess(cacheKey, loader) {
@@ -55,14 +56,14 @@ const RbacService = {
     // Dipakai middleware authenticate. Return null jika user tidak ada di DB.
     // User tanpa role (role_id NULL) otomatis diperlakukan sebagai role default.
     async getUserAccess(userId) {
-        const { found, roleId } = await getUserRoleId(userId);
+        const { found, roleId, isActive } = await getUserRoleId(userId);
         if (!found) return null;
 
         if (roleId) {
             const access = await getRoleAccess(roleId, () => RoleModel.getById(roleId));
-            if (access !== EMPTY_ACCESS) return access;
+            if (access !== EMPTY_ACCESS) return { ...access, isActive };
         }
-        return getRoleAccess("default", () => RoleModel.getDefault());
+        return { ...(await getRoleAccess("default", () => RoleModel.getDefault())), isActive };
     },
 
     // Dipakai saat membuat user baru (register / Google SSO).

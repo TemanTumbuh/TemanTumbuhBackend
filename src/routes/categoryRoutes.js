@@ -160,8 +160,8 @@ router.patch(
  *         required: true
  *         schema: { type: string, format: uuid }
  *     responses:
- *       200:
- *         description: Kategori dihapus
+ *       204:
+ *         description: Kategori dihapus (tanpa body)
  *       403:
  *         description: Tidak punya permission categories:delete
  *       404:

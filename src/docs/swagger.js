@@ -165,8 +165,10 @@ const options = {
             description: "Backend API for Teman Tumbuh (Express + Supabase)",
         },
         servers: [
-            { url: "http://localhost:3000", description: "Local" },
-            { url: "https://api.tementumbuh.app", description: "Production" },
+            { url: `http://localhost:${process.env.PORT || 3000}`, description: "Local" },
+            { url: "https://dev.api.temantumbuh.czn.my.id", description: "Development" },
+            // TODO(G18): pastikan domain produksi final sebelum rilis.
+            { url: "https://api.temantumbuh.app", description: "Production" },
         ],
         components: {
             securitySchemes: {
