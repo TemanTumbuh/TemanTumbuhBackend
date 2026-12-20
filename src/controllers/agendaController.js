@@ -50,7 +50,7 @@ const AgendaController = {
     async remove(req, res) {
         try {
             await AgendaService.deleteAgenda(req.params.id);
-            return res.status(204).send();
+            return res.status(200).json({ success: true, message: "Agenda berhasil dihapus." });
         } catch (err) {
             return handleError(res, err, "AgendaController.remove");
         }

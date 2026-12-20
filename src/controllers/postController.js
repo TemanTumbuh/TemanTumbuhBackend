@@ -29,7 +29,7 @@ const PostController = {
     async remove(req, res) {
         try {
             await PostService.deletePost(req.params.id, req.user);
-            return res.status(204).send();
+            return res.status(200).json({ success: true, message: "Post berhasil dihapus." });
         } catch (err) {
             return res.status(err.status ?? 500).json({ success: false, message: err.message });
         }
@@ -39,10 +39,10 @@ const PostController = {
     // PATCH /api/v1/posts/:id
     async update(req, res) {
         try {
-            const { content, categoryId } = req.body;
+            const { content, categoryId, removeMediaIds } = req.body;
             const post = await PostService.updatePost(
                 req.params.id,
-                { content, categoryId },
+                { content, categoryId, removeMediaIds, files: req.files ?? [] },
                 req.user
             );
             return res.status(200).json({ success: true, message: "Post berhasil diperbarui.", data: post });

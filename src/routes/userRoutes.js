@@ -99,11 +99,22 @@ router.get("/:id", optionalAuthenticate, validate(userIdParamSchema, "params"), 
  *         name: id
  *         required: true
  *         schema: { type: string, format: uuid }
+ *     description: |
+ *       Kirim JSON (tanpa foto) ATAU multipart/form-data (bisa sekaligus ganti foto lewat field `avatar`).
+ *       Foto profil tidak bisa diubah lewat `avatar_url`; pakai upload atau DELETE /api/users/{id}/avatar.
  *     requestBody:
  *       required: true
  *       content:
  *         application/json:
  *           schema: { $ref: '#/components/schemas/UpdateUserInput' }
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               username: { type: string }
+ *               bio: { type: string }
+ *               place_id: { type: string }
+ *               avatar: { type: string, format: binary, description: "jpg/png/webp, maks 2 MB" }
  *     responses:
  *       200:
  *         description: Updated user
@@ -129,6 +140,7 @@ router.patch(
     "/:id",
     authenticate,
     validate(userIdParamSchema, "params"),
+    uploadAvatar, // opsional: JSON biasa tetap diterima; multipart + field `avatar` sekaligus ganti foto
     validate(updateUserSchema, "body"),
     UserController.update
 );
@@ -137,8 +149,8 @@ router.patch(
  * @swagger
  * /api/users/{id}/avatar:
  *   post:
- *     summary: Upload foto profil (pemilik akun atau admin)
- *     description: Gambar di-crop persegi 512x512, dikonversi WebP, disimpan di Supabase Storage; file lama dihapus.
+ *     summary: Upload / ganti foto profil (pemilik akun atau admin)
+ *     description: Panggil lagi untuk mengganti foto. Gambar di-crop persegi 512x512, dikonversi WebP, disimpan di Supabase Storage; foto lama dihapus. File di atas 2 MB ditolak langsung (413) sebelum diproses.
  *     tags: [Users]
  *     security:
  *       - bearerAuth: []
@@ -160,11 +172,34 @@ router.patch(
  *       200:
  *         description: User terbaru dengan avatar_url baru
  *       400:
- *         description: File tidak ada / format salah / terlalu besar
+ *         description: File tidak ada / format salah / bukan gambar valid
+ *       403:
+ *         description: Bukan pemilik akun
+ *       413:
+ *         description: Ukuran file lebih dari 2 MB
+ */
+router.post("/:id/avatar", authenticate, validate(userIdParamSchema, "params"), uploadAvatar, UserController.uploadAvatar);
+
+/**
+ * @swagger
+ * /api/users/{id}/avatar:
+ *   delete:
+ *     summary: Hapus foto profil (pemilik akun atau admin)
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Foto dihapus; mengembalikan user dengan avatar_url null
  *       403:
  *         description: Bukan pemilik akun
  */
-router.post("/:id/avatar", authenticate, validate(userIdParamSchema, "params"), uploadAvatar, UserController.uploadAvatar);
+router.delete("/:id/avatar", authenticate, validate(userIdParamSchema, "params"), UserController.removeAvatar);
 
 /**
  * @swagger
@@ -180,8 +215,15 @@ router.post("/:id/avatar", authenticate, validate(userIdParamSchema, "params"), 
  *         required: true
  *         schema: { type: string, format: uuid }
  *     responses:
- *       204:
+ *       200:
  *         description: User deleted
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 message: { type: string, example: "User berhasil dihapus." }
  *       400:
  *         description: Validation error
  *         content:

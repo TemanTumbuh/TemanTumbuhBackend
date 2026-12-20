@@ -103,13 +103,14 @@ const PostModel = {
     },
 
     // Update konten teks dan/atau kategori.
-    async update(id, { content, categoryId }) {
+    // touch=true: tetap set updated_at walau teks/kategori tidak berubah (mis. hanya gambar yang diganti).
+    async update(id, { content, categoryId, touch = false }) {
         const fields = {};
         if (content !== undefined) fields.content = content;
         if (categoryId !== undefined) fields.category_id = categoryId; // boleh null
 
         // Guard: jangan panggil .update({}) jika tidak ada field yang berubah
-        if (Object.keys(fields).length === 0) {
+        if (Object.keys(fields).length === 0 && !touch) {
             return this.getById(id);
         }
 

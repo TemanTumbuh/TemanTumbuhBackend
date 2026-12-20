@@ -178,8 +178,15 @@ router.patch(
  *         required: true
  *         schema: { type: string, format: uuid }
  *     responses:
- *       204:
- *         description: Agenda dihapus (tanpa body)
+ *       200:
+ *         description: Agenda dihapus
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 message: { type: string, example: "Agenda berhasil dihapus." }
  *       403:
  *         description: Tidak punya permission agendas:delete
  *       404:

@@ -11,6 +11,7 @@ import {
     listPostsQuerySchema,
     postIdParamSchema,
     postMediaParamSchema,
+    commentParamSchema,
     createPostSchema,
     updatePostSchema,
     reorderMediaSchema,
@@ -112,8 +113,15 @@ router.get("/:id", optionalAuthenticate, validate(postIdParamSchema, "params"), 
  *         required: true
  *         schema: { type: string, format: uuid }
  *     responses:
- *       204:
- *         description: Post deleted (tanpa body)
+ *       200:
+ *         description: Post deleted
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 message: { type: string, example: "Post berhasil dihapus." }
  *       400:
  *         description: Validation error
  *         content:
@@ -184,7 +192,12 @@ router.post(
  * @swagger
  * /api/v1/posts/{id}:
  *   patch:
- *     summary: Update a post's text content and/or category (owner only)
+ *     summary: Edit post - teks, kategori, dan gambar (owner only)
+ *     description: |
+ *       Kirim JSON (hanya teks/kategori) ATAU multipart/form-data (bisa sekaligus ganti gambar).
+ *       Field yang tidak dikirim tidak berubah. Gambar baru (`images`, maks 2 MB/file) ditambahkan di akhir urutan;
+ *       `removeMediaIds` membuang gambar lama. Hasil akhir maksimal 3 gambar dan post harus punya teks atau gambar.
+ *       Untuk "upload ulang" semua gambar: kirim semua id gambar lama di `removeMediaIds` + file baru di `images`.
  *     tags: [Posts]
  *     security:
  *       - bearerAuth: []
@@ -202,6 +215,23 @@ router.post(
  *             properties:
  *               content: { type: string, nullable: true }
  *               categoryId: { type: string, format: uuid }
+ *               removeMediaIds:
+ *                 type: array
+ *                 items: { type: string, format: uuid }
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               content: { type: string }
+ *               categoryId: { type: string, format: uuid }
+ *               removeMediaIds:
+ *                 type: array
+ *                 items: { type: string, format: uuid }
+ *                 description: Id gambar lama yang dibuang (field berulang, "a,b", atau JSON array)
+ *               images:
+ *                 type: array
+ *                 items: { type: string, format: binary }
+ *                 description: Gambar baru (jpg/png/gif/webp, maks 2 MB per file)
  *     responses:
  *       200:
  *         description: Post updated
@@ -230,6 +260,7 @@ router.patch(
     "/:id",
     authenticate,
     validate(postIdParamSchema, "params"),
+    uploadImages, // opsional: request JSON biasa tetap diterima, multipart untuk ganti gambar
     validate(updatePostSchema, "body"),
     PostController.update
 );
@@ -585,7 +616,7 @@ router.post(
 router.delete(
     "/:id/comments/:commentId",
     authenticate,
-    validate(postIdParamSchema, "params"),
+    validate(commentParamSchema, "params"),
     CommentController.remove
 );
 

@@ -58,7 +58,7 @@ app.use(express.json());
 app.use(cookieParser());
 
 // Root route
-app.get("/", (_, res) => res.json({ info: "TemanTumbuh Backend API" }));
+app.get("/", (_, res) => res.json({ success: true, info: "TemanTumbuh Backend API" }));
 
 // API docs
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));

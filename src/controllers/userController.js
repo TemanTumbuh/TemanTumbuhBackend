@@ -43,7 +43,7 @@ const UserController = {
     // PATCH /api/users/:id
     async update(req, res) {
         try {
-            const user = await UserService.updateUser(req.params.id, req.body, req.user);
+            const user = await UserService.updateUser(req.params.id, req.body, req.user, req.file ?? null);
             return res.status(200).json({ success: true, message: "User berhasil diperbarui.", data: user });
         } catch (err) {
             return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Internal server error" });
@@ -61,11 +61,22 @@ const UserController = {
         }
     },
 
+    // DELETE /api/users/:id/avatar
+    async removeAvatar(req, res) {
+        try {
+            const user = await UserService.removeAvatar(req.params.id, req.user);
+            return res.status(200).json({ success: true, message: "Foto profil berhasil dihapus.", data: user });
+        } catch (err) {
+            if (!err.status) console.error("[UserController.removeAvatar]", err);
+            return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Internal server error" });
+        }
+    },
+
     // DELETE /api/users/:id
     async remove(req, res) {
         try {
             await UserService.deleteUser(req.params.id, req.user);
-            return res.status(204).send();
+            return res.status(200).json({ success: true, message: "User berhasil dihapus." });
         } catch (err) {
             return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Internal server error" });
         }

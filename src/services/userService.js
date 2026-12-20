@@ -8,7 +8,8 @@ import { can } from "../utils/rbac.js";
 
 const ALLOWED_SEARCH_BY = ["username", "email"];
 const ALLOWED_ORDER_BY = ["created_at", "username", "email", "last_login"];
-const SELF_PATCHABLE_FIELDS = ["username", "bio", "avatar_url", "place_id"];
+const SELF_PATCHABLE_FIELDS = ["username", "bio", "place_id"];
+// avatar_url sengaja TIDAK di sini: foto profil hanya lewat upload / DELETE avatar.
 // is_active butuh permission users:manage_status. role_id TIDAK diubah lewat PATCH ini,
 // gunakan PUT /api/users/:id/role (permission users:assign_role).
 
@@ -150,7 +151,8 @@ const UserService = {
 
     // PATCH /api/users/:id - partial update, hanya field yang diizinkan.
     // Pemilik akun (users:update:own) atau pemegang users:update:any yang boleh mengubah.
-    async updateUser(id, body, reqUser) {
+    // Pastikan user ada dan requester boleh mengubahnya (pemilik: users:update:own, atau users:update:any).
+    async _loadEditableUser(id, reqUser, forbiddenMessage = "Tidak diizinkan mengubah user ini.") {
         const existing = await UserModel.getById(id);
         if (!existing) {
             const err = new Error("User tidak ditemukan.");
@@ -162,10 +164,17 @@ const UserService = {
         const allowed =
             (isOwner && can(reqUser, PERMISSIONS.USERS_UPDATE_OWN)) || can(reqUser, PERMISSIONS.USERS_UPDATE_ANY);
         if (!allowed) {
-            const err = new Error("Tidak diizinkan mengubah user ini.");
+            const err = new Error(forbiddenMessage);
             err.status = 403;
             throw err;
         }
+        return existing;
+    },
+
+    // PATCH /api/users/:id - ubah profil. `file` (opsional) = foto profil baru dari multipart (field: avatar);
+    // teks dan foto disimpan dalam SATU update sehingga tidak ada keadaan setengah jadi.
+    async updateUser(id, body, reqUser, file = null) {
+        const existing = await this._loadEditableUser(id, reqUser);
 
         const fields = {};
         for (const key of SELF_PATCHABLE_FIELDS) {
@@ -184,8 +193,19 @@ const UserService = {
             fields.username = fields.username.trim();
         }
 
-        if (Object.keys(fields).length === 0) {
-            return formatUser(existing, { includeEmail: true });
+        if (Object.keys(fields).length === 0 && !file) {
+            const err = new Error("Kirim minimal satu field profil atau foto (avatar).");
+            err.status = 400;
+            throw err;
+        }
+
+        // Foto baru: konversi (400 jika bukan gambar valid) lalu upload. Key unik per upload
+        // -> URL baru, tidak tertahan cache.
+        let uploadedKey = null;
+        if (file) {
+            const webp = await MediaService.convertToAvatar(file.buffer);
+            uploadedKey = `avatars/${id}/${crypto.randomUUID()}.webp`;
+            fields.avatar_url = await MediaService.uploadToStorage(webp, uploadedKey);
         }
 
         try {
@@ -195,8 +215,11 @@ const UserService = {
                 RbacService.invalidateUser(id);
                 if (fields.is_active === false) await RefreshTokenModel.removeAllForUser(id);
             }
+            // Foto lama dihapus hanya jika yang baru sudah tersimpan (avatar Google / URL lama dibiarkan).
+            if (uploadedKey) MediaService.deleteByUrl(existing.avatar_url);
             return formatUser(updated, { includeEmail: true });
         } catch (error) {
+            if (uploadedKey) MediaService.deleteFromStorage(uploadedKey);
             if (error.code === "23505") {
                 const err = new Error("username sudah digunakan.");
                 err.status = 409;
@@ -206,45 +229,23 @@ const UserService = {
         }
     },
 
-    // POST /api/users/:id/avatar - upload foto profil (N13).
-    // Pemilik akun (users:update:own) atau pemegang users:update:any.
+    // POST /api/users/:id/avatar - upload foto profil baru. Dipanggil lagi = mengganti foto lama.
     async updateAvatar(id, file, reqUser) {
-        const existing = await UserModel.getById(id);
-        if (!existing) {
-            const err = new Error("User tidak ditemukan.");
-            err.status = 404;
-            throw err;
-        }
-
-        const isOwner = reqUser?.id === id;
-        const allowed =
-            (isOwner && can(reqUser, PERMISSIONS.USERS_UPDATE_OWN)) || can(reqUser, PERMISSIONS.USERS_UPDATE_ANY);
-        if (!allowed) {
-            const err = new Error("Tidak diizinkan mengubah foto user ini.");
-            err.status = 403;
-            throw err;
-        }
-
+        await this._loadEditableUser(id, reqUser, "Tidak diizinkan mengubah foto user ini.");
         if (!file) {
             const err = new Error("File avatar harus dikirim (field: avatar).");
             err.status = 400;
             throw err;
         }
+        return this.updateUser(id, {}, reqUser, file);
+    },
 
-        // Key unik per upload -> URL baru, tidak tertahan cache CDN.
-        const webp = await MediaService.convertToAvatar(file.buffer);
-        const key = `avatars/${id}/${crypto.randomUUID()}.webp`;
-        const url = await MediaService.uploadToStorage(webp, key);
+    // DELETE /api/users/:id/avatar - hapus foto profil (kembali ke tanpa foto).
+    async removeAvatar(id, reqUser) {
+        const existing = await this._loadEditableUser(id, reqUser, "Tidak diizinkan menghapus foto user ini.");
+        if (!existing.avatar_url) return formatUser(existing, { includeEmail: true });
 
-        let updated;
-        try {
-            updated = await UserModel.update(id, { avatar_url: url });
-        } catch (error) {
-            MediaService.deleteFromStorage(key);
-            throw error;
-        }
-
-        // Hapus file lama (hanya yang ada di bucket kita; avatar Google / URL lama dibiarkan).
+        const updated = await UserModel.update(id, { avatar_url: null });
         MediaService.deleteByUrl(existing.avatar_url);
         return formatUser(updated, { includeEmail: true });
     },

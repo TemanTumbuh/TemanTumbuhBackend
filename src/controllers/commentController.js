@@ -50,7 +50,7 @@ const CommentController = {
             const result = await CommentService.deleteComment(commentId, postId, req.user);
             return res.status(200).json({ success: true, message: "Komentar berhasil dihapus.", data: result });
         } catch (err) {
-            console.error("[CommentController.remove]", err);
+            if (!err.status) console.error("[CommentController.remove]", err); // 403/404 itu normal, tidak perlu stack trace
             return res.status(err.status ?? 500).json({ success: false, message: err.message });
         }
     },

@@ -45,9 +45,38 @@ const createPostSchema = z.object({
 });
 
 // ---- PATCH /api/v1/posts/:id ----
+// Form multipart hanya mengirim string: removeMediaIds boleh berupa field berulang
+// (removeMediaIds=a&removeMediaIds=b), "a,b", atau JSON '["a","b"]'. Request JSON biasa memakai array.
+const idListSchema = z.preprocess((v) => {
+    if (v === undefined || v === null || v === "") return undefined;
+    if (Array.isArray(v)) return v;
+    if (typeof v === "string") {
+        const s = v.trim();
+        if (s.startsWith("[")) {
+            try {
+                return JSON.parse(s);
+            } catch {
+                return v;
+            }
+        }
+        return s.split(",").map((x) => x.trim()).filter(Boolean);
+    }
+    return v;
+}, z.array(uuidSchema).max(3).optional());
+
 const updatePostSchema = z.object({
     content: z.string().nullable().optional(),
     categoryId: categoryIdInputSchema,
+    removeMediaIds: idListSchema,
+});
+
+// ---- DELETE /api/v1/posts/:id/comments/:commentId ----
+// Wajib mencantumkan commentId: validate() mengganti req.params dengan hasil parse Zod, dan Zod
+// membuang key yang tidak ada di schema. Dengan schema yang hanya berisi `id`, commentId hilang
+// (undefined) dan sampai ke query DB sebagai "undefined".
+const commentParamSchema = z.object({
+    id: uuidSchema,
+    commentId: uuidSchema,
 });
 
 // ---- DELETE /api/v1/posts/:id/media/:mediaId ----
@@ -80,6 +109,7 @@ export {
     listPostsQuerySchema,
     postIdParamSchema,
     postMediaParamSchema,
+    commentParamSchema,
     createPostSchema,
     updatePostSchema,
     reorderMediaSchema,

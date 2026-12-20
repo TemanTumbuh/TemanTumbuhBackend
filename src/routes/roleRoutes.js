@@ -206,8 +206,15 @@ router.put(
  *         required: true
  *         schema: { type: integer }
  *     responses:
- *       204:
+ *       200:
  *         description: Role dihapus
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 message: { type: string, example: "Role berhasil dihapus." }
  *       403:
  *         description: Role bawaan sistem
  *       404:

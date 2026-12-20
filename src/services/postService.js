@@ -146,21 +146,82 @@ const PostService = {
     },
 
 
-    // TEMAN-32: PATCH update teks & kategori (hanya owner).
-    async updatePost(id, { content, categoryId }, reqUser) {
+    // PATCH update post (hanya owner): teks, kategori, DAN gambar dalam satu request.
+    //   content / categoryId : opsional (tidak dikirim = tidak berubah)
+    //   removeMediaIds       : id gambar lama yang dibuang
+    //   files                : gambar baru (diupload, ditambahkan di akhir urutan)
+    // Hasil akhir maksimal 3 gambar, dan post harus punya teks atau minimal satu gambar.
+    // Urutan operasi dirancang agar kegagalan di tengah tidak menghilangkan gambar lama:
+    // upload baru -> insert baris baru -> update teks/kategori -> baru hapus gambar lama.
+    async updatePost(id, { content, categoryId, removeMediaIds = [], files = [] }, reqUser) {
         const post = await loadEditablePost(id, reqUser);
 
-        // Jika post tidak punya media, content tidak boleh dikosongkan
-        const hasMedia = (post.post_media ?? []).length > 0;
-        if (!hasMedia && (content === "" || content === null)) {
-            const err = new Error("content tidak boleh kosong jika post tidak punya media.");
-            err.status = 400;
-            throw err;
+        const existing = [...(post.post_media ?? [])].sort((a, b) => a.sort_order - b.sort_order);
+        const removeIds = [...new Set(removeMediaIds)];
+        const removed = existing.filter((m) => removeIds.includes(m.id));
+        if (removed.length !== removeIds.length) {
+            throw httpError(400, "removeMediaIds memuat media yang bukan milik post ini.");
+        }
+        const remaining = existing.filter((m) => !removeIds.includes(m.id));
+
+        if (remaining.length + files.length > MAX_MEDIA_PER_POST) {
+            throw httpError(
+                400,
+                `Maksimal ${MAX_MEDIA_PER_POST} gambar per post (tersisa ${remaining.length}, ditambah ${files.length}).`
+            );
+        }
+
+        // "" / spasi saja diperlakukan sebagai kosong (disimpan null, sama seperti saat membuat post).
+        const nextContent = content === undefined ? undefined : content === null || content.trim() === "" ? null : content.trim();
+        const finalHasText = (nextContent === undefined ? post.content : nextContent)?.trim?.() ? true : false;
+        if (!finalHasText && remaining.length + files.length === 0) {
+            throw httpError(400, "Post harus punya teks atau minimal satu gambar.");
         }
 
         const cleanCategoryId = categoryId !== undefined ? formatCategoryId(categoryId) : undefined;
         if (cleanCategoryId) await CategoryService.assertUsable(cleanCategoryId);
-        await PostModel.update(id, { content, categoryId: cleanCategoryId });
+
+        const mediaChanged = removed.length > 0 || files.length > 0;
+        const uploaded = []; // { key, url }
+        const addedIds = [];
+        try {
+            // 1) Konversi semua dulu (file rusak ketahuan sebelum ada yang di-upload), lalu upload.
+            if (files.length) {
+                const webps = [];
+                for (const file of files) webps.push(await MediaService.convertToWebp(file.buffer));
+                for (const webp of webps) {
+                    const key = `posts/${id}/${crypto.randomUUID()}.webp`;
+                    uploaded.push({ key, url: await MediaService.uploadToStorage(webp, key) });
+                }
+            }
+
+            // 2) Insert baris gambar baru (urutan setelah gambar yang tersisa).
+            for (let i = 0; i < uploaded.length; i++) {
+                const row = await PostModel.addMedia({
+                    postId: id,
+                    mediaUrl: uploaded[i].url,
+                    mediaType: "image",
+                    sortOrder: remaining.length + i,
+                });
+                addedIds.push(row.id);
+            }
+
+            // 3) Teks / kategori (+ updated_at). Langkah terakhir yang masih bisa di-rollback bersih.
+            await PostModel.update(id, { content: nextContent, categoryId: cleanCategoryId, touch: mediaChanged });
+        } catch (err) {
+            for (const mediaId of addedIds) await PostModel.removeMedia(mediaId).catch(() => {});
+            for (const { key } of uploaded) MediaService.deleteFromStorage(key);
+            if (!err.status) console.error("[PostService.updatePost]", err);
+            throw err;
+        }
+
+        // 4) Hapus gambar lama + rapikan urutan. Dilakukan setelah semuanya sukses.
+        for (const m of removed) await PostModel.removeMedia(m.id);
+        for (let i = 0; i < remaining.length; i++) {
+            if (remaining[i].sort_order !== i) await PostModel.updateMediaOrder(remaining[i].id, i);
+        }
+        deleteMediaFiles(removed.map((m) => m.media_url));
+
         return this.getPostById(id, reqUser.id);
     },
 

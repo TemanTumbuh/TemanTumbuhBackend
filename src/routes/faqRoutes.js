@@ -47,7 +47,7 @@ const manage = [authenticate, authorize(PERMISSIONS.FAQS_MANAGE)];
  *       401:
  *         description: Missing token
  *       403:
- *         description: Token tidak valid, atau role bukan id 1
+ *         description: Token tidak valid, atau tidak punya permission faqs:manage
  */
 router.get("/", FaqController.list);
 
@@ -80,7 +80,7 @@ router.get("/", FaqController.list);
  *       401:
  *         description: Missing token
  *       403:
- *         description: Token tidak valid, atau role bukan id 1
+ *         description: Token tidak valid, atau tidak punya permission faqs:manage
  */
 router.post("/", ...manage, validate(createFaqSchema, "body"), FaqController.create);
 
@@ -116,7 +116,7 @@ router.post("/", ...manage, validate(createFaqSchema, "body"), FaqController.cre
  *           application/json:
  *             schema: { $ref: '#/components/schemas/ErrorResponse' }
  *       403:
- *         description: Token tidak valid, atau role bukan id 1
+ *         description: Token tidak valid, atau tidak punya permission faqs:manage
  *       404:
  *         description: FAQ tidak ditemukan
  */
@@ -136,10 +136,17 @@ router.patch("/:id", ...manage, validate(faqIdParamSchema, "params"), validate(u
  *         required: true
  *         schema: { type: string, format: uuid }
  *     responses:
- *       204:
- *         description: FAQ dihapus (tanpa body)
+ *       200:
+ *         description: FAQ dihapus
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 message: { type: string, example: "FAQ berhasil dihapus." }
  *       403:
- *         description: Token tidak valid, atau role bukan id 1
+ *         description: Token tidak valid, atau tidak punya permission faqs:manage
  *       404:
  *         description: FAQ tidak ditemukan
  */

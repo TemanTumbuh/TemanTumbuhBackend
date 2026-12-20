@@ -5,18 +5,19 @@ const uuidSchema = z.string().uuid();
 
 // ---- PATCH /api/users/:id ----
 // Semua field opsional; email/password sengaja tidak disertakan (endpoint terpisah - lihat Open Questions di standardization.md)
+// Request boleh JSON atau multipart/form-data (field `avatar` = foto profil baru). Foto profil TIDAK
+// lagi bisa diubah lewat avatar_url: harus lewat upload (validasi format + maks 2 MB) atau
+// DELETE /api/users/:id/avatar. Syarat "minimal satu field atau foto" dicek di service
+// (schema tidak melihat file).
+const boolFromForm = z.preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean());
 const updateUserSchema = z
     .object({
         username: z.string().min(3).max(50),
         bio: z.string().max(200).nullable(),
-        avatar_url: z.string().url().nullable(),
         place_id: z.string().max(20),
-        is_active: z.boolean(),
+        is_active: boolFromForm,
     })
-    .partial()
-    .refine((data) => Object.keys(data).length > 0, {
-        message: "At least one field must be provided",
-    });
+    .partial();
 
 // ---- GET /api/users/:id, PATCH /api/users/:id, DELETE /api/users/:id ----
 const userIdParamSchema = z.object({
