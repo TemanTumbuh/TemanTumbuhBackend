@@ -8,10 +8,11 @@ function hashToken(token) {
 }
 
 const RefreshTokenService = {
-    // Terbitkan refresh token baru untuk user + simpan hash-nya.
+    // Dipanggil saat login / register / exchange Google: terbitkan refresh token baru dan
+    // GANTIKAN sesi lama user (maksimal 1 perangkat). Perangkat lama gagal saat refresh berikutnya.
     async issue(userId) {
         const token = signRefreshToken({ id: userId, type: "refresh" });
-        await RefreshTokenModel.create({
+        await RefreshTokenModel.replaceForUser({
             userId,
             tokenHash: hashToken(token),
             expiresAt: expiresInToDate(REFRESH_TOKEN_EXPIRES_IN),
@@ -49,12 +50,24 @@ const RefreshTokenService = {
         return { userId: decoded.id, tokenHash };
     },
 
-    // Rotasi: terbitkan token baru DULU, baru hapus yang lama. Jika issue() gagal,
-    // sesi lama tetap utuh (user tidak ter-logout karena error server).
+    // Rotasi atomik: token lama ditukar token baru dalam SATU UPDATE bersyarat. Jika token lama
+    // sudah dipakai (refresh paralel) atau sesi sudah digantikan login perangkat lain, ditolak 401.
+    // Jika update gagal karena error server, token lama tetap valid (user tidak ter-logout).
     async rotate(oldToken) {
         const { userId, tokenHash } = await this.verify(oldToken);
-        const newToken = await this.issue(userId);
-        await RefreshTokenModel.removeByTokenHash(tokenHash);
+        const newToken = signRefreshToken({ id: userId, type: "refresh" });
+
+        const swapped = await RefreshTokenModel.rotateHash({
+            userId,
+            oldTokenHash: tokenHash,
+            newTokenHash: hashToken(newToken),
+            expiresAt: expiresInToDate(REFRESH_TOKEN_EXPIRES_IN),
+        });
+        if (!swapped) {
+            const err = new Error("Sesi sudah berakhir (login di perangkat lain atau token sudah dipakai).");
+            err.status = 401;
+            throw err;
+        }
         return newToken;
     },
 
