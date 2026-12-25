@@ -9,11 +9,17 @@ if (!process.env.DATABASE_URL || !process.env.DATABASE_KEY) {
 
 // N16: backend HARUS memakai service_role key. Key ber-role anon tidak punya hak EXECUTE
 // pada fungsi RPC (set_role_permissions, set_default_role) dan terkena RLS.
+// Setelah RLS diaktifkan (migrasi 20261218) key anon tidak bisa membaca/menulis tabel apa pun, jadi
+// di production backend menolak start daripada berjalan setengah rusak.
 if (decodeSupabaseKeyRole(process.env.DATABASE_KEY) === "anon") {
-  console.warn(
-    "[Supabase] DATABASE_KEY ber-role 'anon'. Gunakan service_role key untuk backend " +
-      "(jangan dikirim ke klien), atau beberapa endpoint (mis. atur izin role) akan gagal 500."
-  );
+  const message =
+    "[Supabase] DATABASE_KEY ber-role 'anon'. Backend wajib memakai SERVICE_ROLE_KEY " +
+    "(jangan dikirim ke klien).";
+  if (process.env.NODE_ENV === "production") {
+    console.error(message);
+    process.exit(1);
+  }
+  console.warn(message + " Request yang menulis ke tabel ber-RLS akan gagal.");
 }
 
 const supabase = createClient(

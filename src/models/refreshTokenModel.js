@@ -1,19 +1,19 @@
 import supabase from "../config/supabase.js";
 
 class RefreshTokenModel {
-    // SATU PERANGKAT PER USER: tabel punya unique index pada user_id, jadi upsert mengganti
-    // refresh token lama (perangkat lama otomatis tidak bisa refresh lagi). Atomik di level DB,
-    // sehingga login paralel tidak menyisakan lebih dari satu baris.
-    static async replaceForUser({ userId, tokenHash, expiresAt }) {
+    // MULTI PERANGKAT: satu baris per sesi (perangkat). Satu user boleh punya banyak baris;
+    // token_hash tetap unik karena tiap refresh token membawa jwtid acak.
+    static async create({ userId, tokenHash, expiresAt }) {
         const { error } = await supabase
             .from("refresh_tokens")
-            .upsert({ user_id: userId, token_hash: tokenHash, expires_at: expiresAt }, { onConflict: "user_id" });
+            .insert({ user_id: userId, token_hash: tokenHash, expires_at: expiresAt });
 
         if (error) throw error;
     }
 
-    // Rotasi atomik (compare-and-swap): ganti hash hanya jika hash lama MASIH yang tersimpan.
-    // Mengembalikan true jika berhasil, false jika token lama sudah dipakai / digantikan.
+    // Rotasi atomik (compare-and-swap) pada SATU sesi: ganti hash hanya jika hash lama MASIH
+    // yang tersimpan. Sesi perangkat lain tidak tersentuh. Mengembalikan false jika token lama
+    // sudah dipakai (mis. refresh paralel dengan token yang sama) atau sudah dicabut.
     static async rotateHash({ userId, oldTokenHash, newTokenHash, expiresAt }) {
         const { data, error } = await supabase
             .from("refresh_tokens")

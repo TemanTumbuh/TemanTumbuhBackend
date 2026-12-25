@@ -49,7 +49,7 @@ router.post("/register", limiters.register, validate(registerSchema, "body"), Au
  * /auth/login:
  *   post:
  *     summary: Login with email and password
- *     description: Maksimal 1 perangkat per user. Login baru menggantikan sesi lama; perangkat lama gagal saat refresh (401) paling lambat setelah access token-nya kedaluwarsa. Rate limit 10 percobaan / 15 menit per IP.
+ *     description: Satu akun boleh login di banyak perangkat sekaligus; setiap login membuka sesi sendiri (refresh token sendiri). POST /auth/logout hanya mengakhiri sesi perangkat itu, POST /auth/logout-all mengakhiri semua. Rate limit 10 percobaan / 15 menit per IP.
  *     tags: [Auth]
  *     requestBody:
  *       required: true
