@@ -17,8 +17,11 @@ const router = express.Router();
  * @swagger
  * /api/users:
  *   get:
- *     summary: List / search users
+ *     summary: List / search users (wajib login)
+ *     description: Email hanya tampil untuk pemegang izin admin; searchBy=email khusus admin (403 untuk lainnya).
  *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
  *     parameters:
  *       - in: query
  *         name: page
@@ -112,6 +115,7 @@ router.get("/:id", optionalAuthenticate, validate(userIdParamSchema, "params"), 
  *             type: object
  *             properties:
  *               username: { type: string }
+ *               full_name: { type: string, maxLength: 100, description: "Nama lengkap; kosongkan untuk menghapus" }
  *               bio: { type: string }
  *               place_id: { type: string }
  *               avatar: { type: string, format: binary, description: "jpg/png/webp, maks 2 MB" }

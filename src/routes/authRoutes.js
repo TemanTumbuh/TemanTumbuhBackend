@@ -31,6 +31,7 @@ const router = express.Router();
  *             required: [username, email, password, confirmPassword]
  *             properties:
  *               username: { type: string, minLength: 3, maxLength: 50 }
+ *               full_name: { type: string, maxLength: 100, description: "Opsional. Boleh dikosongkan saat register; bisa diisi/diubah lewat edit profil." }
  *               email: { type: string, format: email }
  *               password: { type: string, minLength: 8, maxLength: 72 }
  *               confirmPassword: { type: string, minLength: 8, maxLength: 72 }

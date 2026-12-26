@@ -13,6 +13,7 @@ const boolFromForm = z.preprocess((v) => (v === "true" ? true : v === "false" ? 
 const updateUserSchema = z
     .object({
         username: z.string().min(3).max(50),
+        full_name: z.string().trim().max(100).nullable(), // "" atau null = hapus nama lengkap
         bio: z.string().max(200).nullable(),
         place_id: z.string().max(20),
         is_active: boolFromForm,
@@ -40,6 +41,7 @@ const getUsersQuerySchema = z.object({
 const userResponseSchema = z.object({
     id: uuidSchema,
     username: z.string(),
+    full_name: z.string().nullable(),
     email: z.string().email(),
     bio: z.string().nullable(),
     avatar_url: z.string().url().nullable(),

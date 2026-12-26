@@ -1,7 +1,7 @@
 import supabase from "../config/supabase.js";
 
 const PUBLIC_COLUMNS =
-  "id, username, email, bio, avatar_url, is_active, created_at, role_id, place_id, last_login";
+  "id, username, full_name, email, bio, avatar_url, is_active, created_at, role_id, place_id, last_login";
 
 class UserModel {
   // Cari user berdasarkan email

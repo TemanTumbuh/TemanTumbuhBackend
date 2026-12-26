@@ -7,8 +7,8 @@ class AuthController {
     // POST /auth/register
     static async register(req, res) {
         try {
-            const { username, email, password, confirmPassword } = req.body;
-            const result = await AuthService.register({ username, email, password, confirmPassword });
+            const { username, email, password, confirmPassword, full_name } = req.body;
+            const result = await AuthService.register({ username, email, password, confirmPassword, full_name });
             return res.status(201).json({ success: true, message: "Registrasi berhasil.", data: result });
         } catch (err) {
             return res.status(err.status ?? 500).json({ success: false, message: err.message ?? "Terjadi kesalahan server." });

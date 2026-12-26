@@ -8,7 +8,15 @@ import { can } from "../utils/rbac.js";
 
 const ALLOWED_SEARCH_BY = ["username", "email"];
 const ALLOWED_ORDER_BY = ["created_at", "username", "email", "last_login"];
-const SELF_PATCHABLE_FIELDS = ["username", "bio", "place_id"];
+const SELF_PATCHABLE_FIELDS = ["username", "full_name", "bio", "place_id"];
+
+// Nama lengkap: dipangkas spasinya; kosong ("" / spasi / null) disimpan sebagai null.
+function normalizeFullName(value) {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const trimmed = String(value).trim();
+    return trimmed === "" ? null : trimmed;
+}
 // avatar_url sengaja TIDAK di sini: foto profil hanya lewat upload / DELETE avatar.
 // is_active butuh permission users:manage_status. role_id TIDAK diubah lewat PATCH ini,
 // gunakan PUT /api/users/:id/role (permission users:assign_role).
@@ -19,6 +27,7 @@ function formatUser(row, { includeEmail = false } = {}) {
     const out = {
         id: row.id,
         username: row.username,
+        full_name: row.full_name ?? null,
         bio: row.bio,
         avatar_url: row.avatar_url,
         is_active: row.is_active,
@@ -53,7 +62,7 @@ const UserService = {
     // Registrasi user baru (provider='local', dipanggil dari authService.register).
     // Password hashing tetap tanggung jawab authService (User Management tidak tahu soal
     // kata_sandi mentah), tapi UNIQUE-check + insert tetap lewat sini - satu-satunya jalur create.
-    async createLocalUser({ username, email, password_hash }) {
+    async createLocalUser({ username, email, password_hash, full_name }) {
         const existing = await UserModel.findByEmail(email);
         if (existing) {
             const err = new Error("Email sudah terdaftar.");
@@ -64,6 +73,8 @@ const UserService = {
         try {
             const user = await UserModel.create({
                 username,
+                // Opsional saat register; kolom hanya dikirim jika diisi.
+                ...(normalizeFullName(full_name) ? { full_name: normalizeFullName(full_name) } : {}),
                 email,
                 password_hash,
                 provider: "local",
@@ -192,6 +203,8 @@ const UserService = {
             }
             fields.username = fields.username.trim();
         }
+
+        if (fields.full_name !== undefined) fields.full_name = normalizeFullName(fields.full_name);
 
         if (Object.keys(fields).length === 0 && !file) {
             const err = new Error("Kirim minimal satu field profil atau foto (avatar).");

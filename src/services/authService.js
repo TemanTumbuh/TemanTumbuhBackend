@@ -53,6 +53,7 @@ function publicUser(user) {
     return {
         id: user.id,
         username: user.username,
+        full_name: user.full_name ?? null,
         email: user.email,
         bio: user.bio,
         avatar_url: user.avatar_url,
@@ -91,7 +92,7 @@ async function generateUniqueUsername(base) {
 
 const AuthService = {
     // Registrasi user baru (provider='local'), lalu auto-login (issue token).
-    async register({ username, email, password, confirmPassword }) {
+    async register({ username, email, password, confirmPassword, full_name }) {
         if (!username || !email || !password || !confirmPassword) {
             const err = new Error("Semua field harus diisi.");
             err.status = 400;
@@ -104,7 +105,7 @@ const AuthService = {
         }
 
         const password_hash = await bcrypt.hash(password, 10);
-        const user = await UserService.createLocalUser({ username, email, password_hash });
+        const user = await UserService.createLocalUser({ username, email, password_hash, full_name });
 
         const tokens = await issueTokens(user);
         return { user: await publicUserWithAccess(user), ...tokens };

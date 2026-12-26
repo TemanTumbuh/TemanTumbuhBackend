@@ -4,6 +4,7 @@ import { z } from "zod";
 const registerSchema = z
     .object({
         username: z.string().min(3).max(50),
+        full_name: z.string().trim().max(100).nullish(), // opsional saat register
         email: z.string().email().max(255),
         password: z.string().min(8).max(72),
         confirmPassword: z.string().min(8).max(72),
